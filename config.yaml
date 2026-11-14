@@ -1,0 +1,59 @@
+# ---------------------------------------------------------------------------
+# Configuration for the operational delay analysis pipeline.
+# Every number below is an ILLUSTRATIVE ASSUMPTION, not airline data.
+# ---------------------------------------------------------------------------
+seed: 42
+
+data:
+  start_date: "2026-01-01"
+  days: 180
+  congested_airports: [LHR, FRA, CDG]      # higher ATC/airport delay probability
+  fleet:                                   # illustrative categories, not a real fleet
+    Turboprop:
+      tails: 5
+      rotations: 2                         # out-and-back pairs per tail per day
+      sched_turn_min: 35                   # planned turnaround (minutes)
+      min_turn_min: 25                     # minimum feasible turnaround
+      routes: {FRA: 50, MUC: 70, ZRH: 60, CDG: 60, LHR: 80}   # scheduled block minutes
+    Regional jet:
+      tails: 6
+      rotations: 2
+      sched_turn_min: 40
+      min_turn_min: 30
+      routes: {BER: 95, HAM: 90, VIE: 105, NCE: 95, FCO: 115, BCN: 120}
+    Narrowbody:
+      tails: 3
+      rotations: 2
+      sched_turn_min: 50
+      min_turn_min: 40
+      routes: {MAD: 135, LIS: 155, OPO: 150, FAO: 165}
+
+kpi:
+  otp_threshold_min: 15      # on-time = arrival delay <= 15 min (industry convention)
+  otp_target: 0.80           # illustrative internal target
+
+cost:
+  # Assumed direct cost of one minute of delay, by aircraft category (EUR).
+  # Replace with your own cost model before drawing any financial conclusion.
+  per_delay_minute_eur:
+    Turboprop: 45
+    Regional jet: 70
+    Narrowbody: 110
+
+recommendations:
+  # Share of each cause's delay cost assumed addressable by the proposed action.
+  # These are scenario assumptions used to RANK actions, not forecasts.
+  controllability:
+    reactionary: 0.25
+    pax_baggage: 0.15
+    aircraft_ramp: 0.15
+    technical: 0.10
+    crew_flight_ops: 0.10
+    atc_airport: 0.05
+    weather: 0.05
+
+daily_review:
+  history_days: 28           # window used to judge whether a day is unusual
+  z_flag: 1.5
+  watchlist_min_flights: 5
+  watchlist_otp_below: 0.60

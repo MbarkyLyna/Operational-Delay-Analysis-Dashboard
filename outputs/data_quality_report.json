@@ -1,0 +1,11 @@
+{
+  "rows_raw": 10110,
+  "unparseable_scheduled_times_removed": 0,
+  "duplicates_removed": 30,
+  "cancelled": 127,
+  "missing_actual_time": 50,
+  "arrival_not_after_departure": 20,
+  "rows_clean_total": 10080,
+  "rows_used_for_kpis": 9883,
+  "share_rows_used_for_kpis": 0.9805
+}
