@@ -1,0 +1,36 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python-version: "3.10", constraints: py310-floor}
+          - {python-version: "3.11", constraints: py311-mid}
+          - {python-version: "3.12", constraints: py312-mid}
+          - {python-version: "3.13", constraints: py313-latest}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install -r requirements-dev.txt -c constraints/${{ matrix.constraints }}.txt
+      - run: pytest -q
+      - run: python run_pipeline.py --days 30 --skip-power-study --base "$RUNNER_TEMP/ops"
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install -r requirements-dashboard.txt -c constraints/py313-latest.txt
+      - run: python run_pipeline.py --days 30 --skip-power-study --base "$RUNNER_TEMP/ops"
+      - run: |
+          OPS_BASE="$RUNNER_TEMP/ops" python - <<'PY'
+          from streamlit.testing.v1 import AppTest
+          at = AppTest.from_file("dashboard/app.py", default_timeout=180).run()
+          assert not at.exception, [e.value for e in at.exception]
+          PY

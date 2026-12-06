@@ -1,0 +1,69 @@
+{
+  "overall": {
+    "flights_scheduled": 336776,
+    "flights_operated": 327346,
+    "cancelled": 8255,
+    "excluded_for_dq": 1175,
+    "completion_factor": 0.9754023378952983,
+    "otp": 0.7628503174011596,
+    "otp_ci_lo": 0.7613901576998947,
+    "otp_ci_hi": 0.7643043077652141,
+    "otp_worst_case": 0.7601218795754305,
+    "otp_best_case": 0.7636985154678088,
+    "avg_arr_delay_min": 16.39156733242502,
+    "p90_arr_delay_min": 52.0,
+    "delay_cost_usd": 200901512.5576731,
+    "delay_cost_usd_high": 237962377.59929544,
+    "cost_coverage": 0.8538835651695189
+  },
+  "peak_test": {
+    "otp_peak": 0.7711147405903299,
+    "otp_offpeak": 0.7569819560970004,
+    "chi2": 87.6774385100501,
+    "p_value": 7.704825827412124e-21,
+    "n_peak": 135924,
+    "n_offpeak": 191422,
+    "diff_pts": 1.4132784493329553,
+    "diff_ci_lo": 1.0166319320294257,
+    "diff_ci_hi": 1.8765472696283911,
+    "adjusted_diff_pts": 1.1489407466715906,
+    "adjusted_ci_lo": 0.7125833991371865,
+    "adjusted_ci_hi": 1.6037702021234321,
+    "significant_after_adjustment": true
+  },
+  "trend": {
+    "slope_pts_per_30d": 0.1749681400229115,
+    "p_value": 0.4254024244398316,
+    "r2": 0.0017511316979491338,
+    "slope_ci_lo": -0.5056349761825216,
+    "slope_ci_hi": 0.8263502102933072,
+    "lag1_autocorr": 0.39432737406005214,
+    "significant": false,
+    "n_days": 365
+  },
+  "model": {
+    "available": true,
+    "auc_test": 0.6716553186736649,
+    "auc_ci_lo": 0.645641465887822,
+    "auc_ci_hi": 0.6931528883334873,
+    "auc_without_weather": 0.6209863033107831,
+    "brier": 0.16003633099059808,
+    "brier_baseline": 0.17282803800711471,
+    "brier_skill": 0.07401407297113471,
+    "calibration_error": 0.012952385100998193,
+    "cv_auc_mean": 0.6736199044639214,
+    "cv_auc_sd": 0.010842944339002325,
+    "cv_folds_used": 4,
+    "n_train": 244737,
+    "n_test": 82609,
+    "split_date": "2013-10-01"
+  },
+  "hotspot_power": {
+    "null_rejection_rate": {
+      "legacy": 0.002247191011235955,
+      "fe": 0.03595505617977528
+    },
+    "segments": 89,
+    "dimension": "airport"
+  }
+}

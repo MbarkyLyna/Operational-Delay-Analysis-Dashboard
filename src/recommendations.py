@@ -1,131 +1,160 @@
-"""Turn the findings into ranked, costed recommendations."""
+"""Turn the measured findings into ranked, costed recommendations.
+
+Nothing here rests on an assumed share. For every lever (see src/opportunity.py) the saving that can be
+claimed is the MEASURED gap to the best-quartile peers, in minutes and in USD at the two published cost
+bounds, with a day-bootstrap range, the noise floor already removed, and the probability that the lever
+stays at the top of the ranking. Hotspots come from the day-matched, FDR-controlled test in
+src/hotspots.py.
+"""
 from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
+from . import hotspots as hs
 from . import kpis
 
-# cause -> (owner entity, proposed action)
-ACTIONS = {
-    "reactionary": (
-        "Network planning / OCC",
-        "Add turnaround buffer on rotations where late inbound aircraft propagate delay, and protect "
-        "the first departures of the day; review tail assignment so tight rotations avoid delay-prone aircraft.",
-    ),
-    "pax_baggage": (
-        "Ground handling / Customer services",
-        "Review boarding-gate closure discipline and baggage-loading cut-offs, especially on Fridays and Sundays.",
-    ),
-    "aircraft_ramp": (
-        "Ground handling",
-        "Audit ramp handling steps (fuelling, catering, cleaning, loading) against planned turnaround times.",
-    ),
-    "technical": (
-        "Maintenance / Engineering",
-        "Check maintenance planning and spares for the most affected aircraft category; target recurring defects.",
-    ),
-    "crew_flight_ops": (
-        "Crew planning / Flight operations",
-        "Review crew check-in and rest-rule buffers and standby coverage on the affected rotations.",
-    ),
-    "atc_airport": (
-        "Network planning / Slot coordination",
-        "Re-time departures away from congested peak windows and congested airports where schedule allows.",
-    ),
-    "weather": (
-        "OCC",
-        "Use the weather-warning days to pre-plan contingency: extra buffers, standby aircraft and early passenger information.",
-    ),
+HOTSPOT_VIEW = {
+    "carrier_normal": ("carrier", ["carrier"]),
+    "carrier_adverse": ("arrival", ["carrier", "weather at origin"]),
+    "schedule_load": ("arrival", ["schedule load", "time of day", "origin airport"]),
 }
 
 
-MIN_GROUP_FLIGHTS = 150   # ignore small segments: per-flight averages there are noise
-MIN_RATIO = 1.25          # a segment must be 25% worse than average to be called a hotspot
+def _fmt_p(x: float) -> str:
+    return "n/a" if x != x else f"{x:.2g}"
 
 
-def _hotspots(op: pd.DataFrame, col: str) -> str:
-    """Describe where this cause is concentrated (only if it is clearly concentrated)."""
-    avg = float(op[col].mean())
-    parts = []
-    for by, label, fmt in (
-        ("aircraft_category", "aircraft category", str),
-        ("hour_band", "time of day", str),
-        ("airport", "airport", str),
-        ("weekday", "weekday", str),
-    ):
-        g = op.groupby(by)[col].agg(["mean", "size"])
-        g = g[g["size"] >= MIN_GROUP_FLIGHTS]
-        if g.empty:
-            continue
-        top = g["mean"].idxmax()
-        if avg > 0 and g.loc[top, "mean"] / avg >= MIN_RATIO:
-            parts.append(f"{label} {fmt(top)} ({g.loc[top, 'mean']:.1f} vs {avg:.1f} min/flight on average)")
-    return "; ".join(parts) if parts else "no segment stands out, the cause is spread evenly"
+def _entity_text(ent: pd.DataFrame, name: str, top: int = 3) -> str:
+    e = ent[ent["gap_minutes"] > 0].head(top)
+    if e.empty:
+        return "no single entity stands out"
+    return ", ".join(f"{r[name]} ({r.share_of_gap:.0%})" for _, r in e.iterrows())
 
 
 def build_recommendations(df: pd.DataFrame, result: dict, cfg: dict) -> pd.DataFrame:
-    op = kpis.operated(df)
-    ctrl = cfg["recommendations"]["controllability"]
-    n_days = op["flight_date"].nunique()
-    annual = 365 / n_days
+    opp = result["opportunity"]
+    raw = result["opportunity_raw"]
+    n_days = kpis.operated(df)["flight_date"].nunique()
+    avg_of = {"arrival": float(kpis.operated(df)["arr_delay_min"].clip(lower=0).mean())}
     rows = []
-    for c in result["causes"].itertuples():
-        col = f"delay_min_{c.cause}"
-        owner, action = ACTIONS[c.cause]
-        saving = c.cost_eur * ctrl.get(c.cause, 0.0)
+    for r in opp[opp["actionable"]].itertuples():
+        lv = raw[r.lever]["lever"]
+        ent = raw[r.lever]["entities"]
+        gap_sig = r.gap_minutes_lo > 0
+        hot_txt = ""
+        if r.lever in HOTSPOT_VIEW:
+            outcome, dims = HOTSPOT_VIEW[r.lever]
+            outcome = "arrival"
+            h = result["hotspots"][outcome]
+            h = h[h["dimension"].isin(dims)]
+            hot_txt = " Hotspots (day-matched test, FDR 5%): " + hs.describe(h, avg_of[outcome]) + "."
         finding = (
-            f"{c.label} accounts for {c.share_of_minutes:.0%} of attributed delay minutes "
-            f"({c.delay_minutes:,.0f} min, est. EUR {c.cost_eur:,.0f} over {n_days} days). "
-            f"Hotspots: {_hotspots(op, col)}."
+            f"{lv.label}: delay {r.gap_minutes:,.0f} min above the best-quartile peers "
+            f"(95% range {r.gap_minutes_lo:,.0f} to {r.gap_minutes_hi:,.0f}; {r.share_of_delay_minutes:.1%} of all delay minutes; "
+            f"{r.noise_floor_minutes_removed:,.0f} min of pure selection noise already removed). "
+            f"Largest contributors: {_entity_text(ent, lv.entity)}. "
+            f"Benchmark sensitivity: {r.gap_minutes_q10:,.0f} min against the 10th percentile, {r.gap_minutes_q50:,.0f} min against the median."
+            + hot_txt
         )
-        rows.append(
-            {
-                "cause": c.cause,
-                "finding": finding,
-                "recommended_action": action,
-                "owner": owner,
-                "assumed_addressable_share": ctrl.get(c.cause, 0.0),
-                "est_saving_period_eur": round(saving),
-                "est_saving_annualised_eur": round(saving * annual),
-            }
-        )
-    out = pd.DataFrame(rows).sort_values("est_saving_period_eur", ascending=False).reset_index(drop=True)
+        rows.append({
+            "lever": r.lever, "label": lv.label, "finding": finding, "recommended_action": lv.action, "owner": lv.owner,
+            "gap_minutes": round(r.gap_minutes), "gap_minutes_lo": round(r.gap_minutes_lo), "gap_minutes_hi": round(r.gap_minutes_hi),
+            "gap_usd_variable_cost": round(r.gap_usd_low_bound), "gap_usd_variable_cost_lo": round(r.gap_usd_low_bound_lo),
+            "gap_usd_variable_cost_hi": round(r.gap_usd_low_bound_hi), "gap_usd_total_cost": round(r.gap_usd_high_bound),
+            "prob_rank1": round(float(r.prob_rank1), 3), "prob_top2": round(float(r.prob_top2), 3),
+            "gap_distinguishable_from_zero": bool(gap_sig), "gap_at_median_benchmark": round(r.gap_minutes_q50),
+            "annualised_gap_usd_variable_cost": round(r.annualised_gap_usd_low_bound) if r.annualised_gap_usd_low_bound == r.annualised_gap_usd_low_bound else np.nan,
+        })
+    out = pd.DataFrame(rows)
+    if out.empty:
+        return out
+    out = out.sort_values("gap_usd_variable_cost", ascending=False).reset_index(drop=True)
     out.insert(0, "rank", out.index + 1)
-    out["priority"] = ["High" if i < 3 else "Medium" if i < 5 else "Low" for i in out.index]
+    out["priority"] = np.where(~out["gap_distinguishable_from_zero"], "No measurable gap",
+                               np.where((out["rank"] == 1) & (out["prob_rank1"] >= 0.6), "High", "Medium"))
+    out["benchmark_sensitive"] = out["gap_at_median_benchmark"] < 0.1 * out["gap_minutes"]
+    out.attrs["n_days"] = n_days
     return out
 
 
-def to_markdown(recs: pd.DataFrame, result: dict, cfg: dict) -> str:
+def to_markdown(recs: pd.DataFrame, result: dict, cfg: dict, report: dict | None = None) -> str:
     o, pt, tr, m = result["overall"], result["peak_test"], result["trend"], result["model"]
     thr = cfg["kpi"]["otp_threshold_min"]
+    opp = result["opportunity"].set_index("lever")
     lines = [
         "# Recommendations to improve on-time performance and cost",
         "",
-        "_Based on SIMULATED data. Savings are scenario estimates built from the cost and "
-        "addressable-share assumptions in `config.yaml`; they rank actions, they do not forecast results._",
+        "_Real data (BTS on-time records, see README). Costs are published Form 41 figures; savings are MEASURED gaps to peers, "
+        "not assumed shares. They rank actions, they do not forecast results._",
         "",
         "## Context",
-        f"- OTP over the period: **{o['otp']:.1%}** (on-time = arrival delay <= {thr} min), "
-        f"{o['flights_operated']:,} operated flights, estimated delay cost EUR {o['delay_cost_eur']:,.0f}.",
-        f"- Peak hours (07-09h, 16-18h) OTP {pt['otp_peak']:.1%} vs {pt['otp_offpeak']:.1%} off-peak "
-        f"(chi-square p = {pt['p_value']:.2g}).",
-        f"- OTP trend: {tr['slope_pts_per_30d']:+.2f} points per 30 days (p = {tr['p_value']:.2g}).",
-        f"- Delay-risk model (logistic regression) AUC on held-out flights: {m['auc_test']:.2f}.",
-        "",
-        "## Ranked actions",
+        f"- OTP over the period: **{o['otp']:.1%}** (95% interval {o['otp_ci_lo']:.1%} to {o['otp_ci_hi']:.1%}; on-time = arrival delay <= {thr} min), "
+        f"{o['flights_operated']:,} operated flights. {o['excluded_for_dq']:,} flights were excluded for data-quality reasons: "
+        f"if all had been late OTP would be {o['otp_worst_case']:.1%}, if all on time {o['otp_best_case']:.1%}.",
+        f"- Completion factor {o['completion_factor']:.1%} ({o['cancelled']:,} cancellations; counted, not costed: no verified public cancellation cost). "
+        f"Delay cost USD {o['delay_cost_usd']:,.0f} (published variable cost per block minute) to USD {o['delay_cost_usd_high']:,.0f} (published total cost); "
+        f"{o['cost_coverage']:.0%} of delay minutes belong to aircraft with a published cost row, the rest are in minutes but not in dollars.",
     ]
+    if "weather_exposure" in opp.index:
+        w = opp.loc["weather_exposure"]
+        lines.append(
+            f"- Observed weather at the origin (low visibility or precipitation) explains {w['gap_minutes']:,.0f} excess delay minutes "
+            f"({w['share_of_delay_minutes']:.1%} of all; 95% range {w['gap_minutes_lo']:,.0f} to {w['gap_minutes_hi']:,.0f}; USD {w['gap_usd_low_bound']:,.0f} to {w['gap_usd_high_bound']:,.0f}) "
+            "versus matched normal-weather flights. Not an action; shown for scale."
+        )
+    st = result["stages"]
+    if len(st):
+        lines.append("- Where delay arises: " + "; ".join(f"{r.label} {r.share_of_cost:.0%} of cost" for r in st.itertuples()) + ". The source carries no delay-cause codes, so this is WHERE, not WHY.")
+    if pt["p_value"] == pt["p_value"]:
+        lines.append(
+            f"- Peak hours OTP {pt['otp_peak']:.1%} vs {pt['otp_offpeak']:.1%} off-peak: difference {pt['diff_pts']:+.1f} pts "
+            f"(day-bootstrap 95% interval {pt['diff_ci_lo']:+.1f} to {pt['diff_ci_hi']:+.1f}); standardised over airport x aircraft-category "
+            f"{pt['adjusted_diff_pts']:+.1f} pts ({pt['adjusted_ci_lo']:+.1f} to {pt['adjusted_ci_hi']:+.1f}). "
+            f"Naive chi-square p = {_fmt_p(pt['p_value'])} (treats flights as independent, so optimistic)."
+        )
+    if tr["slope_pts_per_30d"] == tr["slope_pts_per_30d"]:
+        lines.append(
+            f"- OTP trend: {tr['slope_pts_per_30d']:+.2f} points per 30 days (95% block-bootstrap interval "
+            f"{tr['slope_ci_lo']:+.2f} to {tr['slope_ci_hi']:+.2f}; {'a trend is supported' if tr['significant'] else 'no trend can be claimed'})."
+        )
+    if m.get("available"):
+        lines.append(
+            f"- Delay-risk model (logistic regression), evaluated on the last days of the period (time-based split): AUC {m['auc_test']:.2f} "
+            f"(95% interval {m['auc_ci_lo']:.2f} to {m['auc_ci_hi']:.2f}; without weather {m['auc_without_weather']:.2f}), "
+            f"Brier skill vs prevalence-only baseline {m['brier_skill']:+.1%}, forward-chaining CV AUC {m['cv_auc_mean']:.2f}. "
+            "Weather is the observed value, so a real forecast would do worse."
+        )
+    else:
+        lines.append(f"- Delay-risk model not fitted: {m.get('reason', 'unavailable')}.")
+    if report:
+        tc = report.get("time_check", {})
+        lines.append(f"- Time-zone check: {tc.get('verdict', 'n/a')} ({tc.get('anchor_checks_run', 0)} anchor checks run). Timestamps are UTC.")
+    lines += ["", "## Ranked actions", ""]
     for r in recs.itertuples():
+        ann = (f" (annualised: USD {int(r.annualised_gap_usd_variable_cost):,})" if r.annualised_gap_usd_variable_cost == r.annualised_gap_usd_variable_cost else "")
         lines += [
-            f"### {r.rank}. {kpis.CAUSE_LABELS[r.cause]} ({r.priority} priority)",
+            f"### {r.rank}. {r.label} ({r.priority} priority)",
             f"- **Finding:** {r.finding}",
             f"- **Action:** {r.recommended_action}",
             f"- **Owner:** {r.owner}",
-            f"- **Scenario saving:** EUR {r.est_saving_period_eur:,} over the period "
-            f"(about EUR {r.est_saving_annualised_eur:,} per year), assuming {r.assumed_addressable_share:.0%} of this cause is addressable.",
+            *([f"- **Caution:** the gap disappears against a median benchmark (only the stricter best-quartile comparison shows it), so treat it as an upper estimate."] if r.benchmark_sensitive else []),
+            f"- **Measured gap:** {r.gap_minutes:,} delay minutes = USD {r.gap_usd_variable_cost:,} at the published variable cost{ann}, "
+            f"USD {r.gap_usd_total_cost:,} at the published total cost. 95% range at variable cost USD {r.gap_usd_variable_cost_lo:,} to {r.gap_usd_variable_cost_hi:,}; "
+            f"ranked first in {r.prob_rank1:.0%} and in the top two in {r.prob_top2:.0%} of bootstrap replicates.",
             "",
         ]
+    lines += [
+        "## How to read the numbers",
+        "- **Gap, not forecast.** The gap is delay that comparable peers under the same observed conditions already avoid. Differences the data cannot see (fleet, gates, network structure) may explain part of it, and capturing a gap needs real operational change.",
+        "- **Not additive.** The levers overlap (a carrier's slow turnarounds also show up inside the load comparison). Do not add the rows up.",
+        "- **Costs** are the FAA/BTS Form 41 published values in 2018 USD applied to 2013 flights, without inflation adjustment; the two bounds are the published variable and total cost per block minute.",
+        "- **Annualisation** is only produced when the data covers at least "
+        f"{cfg['opportunity'].get('min_days_for_annualisation', 300)} days, because delay is seasonal.",
+        "",
+    ]
     return "\n".join(lines)
 
 

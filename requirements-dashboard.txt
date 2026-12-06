@@ -1,0 +1,2 @@
+-r requirements.txt
+streamlit>=1.68,<1.69      # only 1.68.0 was run (Streamlit AppTest); other releases are untested

@@ -1,59 +1,88 @@
 # ---------------------------------------------------------------------------
 # Configuration for the operational delay analysis pipeline.
-# Every number below is an ILLUSTRATIVE ASSUMPTION, not airline data.
+# Nothing below is a simulated number. Costs are PUBLISHED figures (source quoted); the "addressable
+# share" of the old version is gone: opportunity is MEASURED from the data (benchmark gap).
+# Remaining settings are definitions (what counts as on time, peak, thin sample) and statistical tuning.
 # ---------------------------------------------------------------------------
 seed: 42
 
 data:
-  start_date: "2026-01-01"
-  days: 180
-  congested_airports: [LHR, FRA, CDG]      # higher ATC/airport delay probability
-  fleet:                                   # illustrative categories, not a real fleet
-    Turboprop:
-      tails: 5
-      rotations: 2                         # out-and-back pairs per tail per day
-      sched_turn_min: 35                   # planned turnaround (minutes)
-      min_turn_min: 25                     # minimum feasible turnaround
-      routes: {FRA: 50, MUC: 70, ZRH: 60, CDG: 60, LHR: 80}   # scheduled block minutes
-    Regional jet:
-      tails: 6
-      rotations: 2
-      sched_turn_min: 40
-      min_turn_min: 30
-      routes: {BER: 95, HAM: 90, VIE: 105, NCE: 95, FCO: 115, BCN: 120}
-    Narrowbody:
-      tails: 3
-      rotations: 2
-      sched_turn_min: 50
-      min_turn_min: 40
-      routes: {MAD: 135, LIS: 155, OPO: 150, FAO: 165}
+  source: nycflights13           # real BTS On-Time Performance data, JFK/LGA/EWR departures, 2013
+  hub: [JFK, LGA, EWR]           # every flight must touch one of these airports
+  rotations: false               # false: the extract has departures only, so aircraft rotations cannot be chained
+  peak_hours: [7, 8, 9, 16, 17, 18]   # scheduled-departure hours, in ORIGIN-LOCAL time
+  peak_note: "definition used for the peak/off-peak comparison, not an estimate"
 
 kpi:
-  otp_threshold_min: 15      # on-time = arrival delay <= 15 min (industry convention)
-  otp_target: 0.80           # illustrative internal target
+  otp_threshold_min: 15      # on-time = arrival delay <= 15 min (US DOT / industry convention)
+  otp_target: 0.80           # reference line in charts only (US DOT-style 80% benchmark); not used in any estimate
+  min_segment_flights: 30    # segments below this are flagged "low sample" in tables
+  min_cell_flights: 20       # heatmap cells below this are masked
+
+quality:
+  max_abs_delay_min: 1440    # |arrival or departure delay| above this is treated as a data error
+  max_block_min: 1440        # scheduled block time above this is treated as a data error
+  max_excluded_share_warn: 0.05
+
+time_check:                  # see src/timecheck.py
+  strict: true               # a failed time-zone check stops the pipeline
+  anchor_min_match: 0.995
+
+analysis:
+  bootstrap_n: 300           # day-level bootstrap replicates (CIs)
+  block_days: 7              # block length for the trend bootstrap
+  test_fraction: 0.25        # last share of days held out (time-based split) for the risk model
+  cv_folds: 4                # forward-chaining folds for the risk model
 
 cost:
-  # Assumed direct cost of one minute of delay, by aircraft category (EUR).
-  # Replace with your own cost model before drawing any financial conclusion.
-  per_delay_minute_eur:
-    Turboprop: 45
-    Regional jet: 70
-    Narrowbody: 110
+  currency: USD
+  # PUBLISHED direct aircraft operating cost per block hour, U.S. Part 121 passenger carriers.
+  # Source: FAA, "Economic Values for FAA Investment and Regulatory Decisions", Section 4 (Operating
+  # Costs), Table 4-6 "2018 Part 121 Passenger Air Carriers Filing Schedule P-5.2 Operating and Fixed Costs
+  # per Block Hours"; the underlying data are BTS Form 41 (Schedule P-5.2). Costs are nominal 2018 USD
+  # (the table's own year); the flights are from 2013, and no inflation adjustment is applied.
+  # `variable` = fuel and oil + maintenance + crew (what an extra minute of block time consumes);
+  # `total`    = variable + fixed (depreciation, rentals, insurance, other).
+  # Every delay minute is costed between these two published bounds; both are reported.
+  # Where the table has two seat classes for one category, the category value is the average of the two
+  # published rows weighted by the published block hours.
+  form41_2018_per_block_hour:
+    Regional jet:
+      - {row: "RJ more than 60 seats",       variable: 991,  total: 1388, block_hours: 3565900}
+      - {row: "RJ 60 seats and below",       variable: 1041, total: 1334, block_hours: 1326851}
+    Narrowbody:
+      - {row: "Narrow-body more than 160 seats", variable: 3925, total: 4506, block_hours: 3991243}
+      - {row: "Narrow-body 160 seats and below", variable: 3512, total: 4045, block_hours: 9267585}
+    Widebody:
+      - {row: "Wide-body more than 300 seats", variable: 9097, total: 10351, block_hours: 220210}
+      - {row: "Wide-body 300 seats and below", variable: 7227, total: 8285,  block_hours: 2091230}
+  # Categories without a published cost row. Their flights count in OTP and delay minutes but are left out
+  # of dollar figures, and the share of delay minutes left out is reported.
+  uncosted_categories: [Unknown, Other]
+  # No verified public per-cancellation cost exists in the sources used, so cancellations are counted, not costed.
 
-recommendations:
-  # Share of each cause's delay cost assumed addressable by the proposed action.
-  # These are scenario assumptions used to RANK actions, not forecasts.
-  controllability:
-    reactionary: 0.25
-    pax_baggage: 0.15
-    aircraft_ramp: 0.15
-    technical: 0.10
-    crew_flight_ops: 0.10
-    atc_airport: 0.05
-    weather: 0.05
+opportunity:
+  benchmark_quantile: 0.25         # a cell is compared with the 25th percentile of its peers (sensitivity: 0.10 and 0.50 are reported)
+  sensitivity_quantiles: [0.10, 0.25, 0.50]
+  min_cell_flights: 50             # a peer cell needs this many flights (per half-sample) to set or be judged against a benchmark
+  null_permutations: 5             # placebo runs whose gap (pure selection noise) is subtracted
+  min_peers: 3                     # a stratum needs at least this many peer entities
+  repeats: 4                       # random day-splits averaged inside every estimate
+  bootstrap_n: 200                 # day-level bootstrap replicates for the range
+  min_days_for_annualisation: 300  # below this, no annualised figure is produced (seasonality)
+
+hotspots:
+  min_flights: 150           # ignore segments smaller than this
+  min_ratio: 1.25            # segment mean must be >= 125% of the overall mean ...
+  fdr_alpha: 0.05            # ... AND survive Benjamini-Hochberg FDR control at this level
+  power_study:
+    deltas_min: [0, 2, 4, 6, 8, 10]   # extra delay minutes injected into REAL flights of one segment
+    n_targets: 30            # segments tried per delta
 
 daily_review:
-  history_days: 28           # window used to judge whether a day is unusual
+  history_days: 28           # CALENDAR days before the review date used as baseline
+  min_history_days: 7        # fewer baseline days than this -> no z-scores, clearly stated
+  incomplete_day_ratio: 0.5  # scheduled flights below this share of the baseline median -> warn
   z_flag: 1.5
   watchlist_min_flights: 5
   watchlist_otp_below: 0.60

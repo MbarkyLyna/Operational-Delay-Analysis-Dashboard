@@ -1,11 +1,152 @@
 {
-  "rows_raw": 10110,
-  "unparseable_scheduled_times_removed": 0,
-  "duplicates_removed": 30,
-  "cancelled": 127,
-  "missing_actual_time": 50,
-  "arrival_not_after_departure": 20,
-  "rows_clean_total": 10080,
-  "rows_used_for_kpis": 9883,
-  "share_rows_used_for_kpis": 0.9805
+  "rows_raw": 336776,
+  "weather_flag_missing_or_unrecognised": 1556,
+  "time_check": {
+    "timestamps_are": "naive UTC",
+    "anchor_checks_run": 4,
+    "checks": [
+      {
+        "check": "scheduled departure vs independent UTC hour",
+        "status": "pass",
+        "rows": 336776,
+        "match_share": 1.0,
+        "dominant_nonzero_offset_min": 0.0,
+        "dominant_nonzero_offset_share": 0.0,
+        "note": "scheduled_dep floored to the hour equals the source's UTC hour."
+      },
+      {
+        "check": "scheduled_dep (origin-local clock) vs src_sched_dep_clock",
+        "status": "pass",
+        "rows": 336776,
+        "match_share": 1.0,
+        "dominant_nonzero_offset_min": 0.0,
+        "dominant_nonzero_offset_share": 0.0,
+        "note": "scheduled_dep converted to the origin's local time equals the source clock reading."
+      },
+      {
+        "check": "actual_dep (origin-local clock) vs src_dep_clock",
+        "status": "pass",
+        "rows": 328521,
+        "match_share": 1.0,
+        "dominant_nonzero_offset_min": 0.0,
+        "dominant_nonzero_offset_share": 0.0,
+        "note": "actual_dep converted to the origin's local time equals the source clock reading."
+      },
+      {
+        "check": "actual_arr (destination-local clock) vs src_arr_clock",
+        "status": "pass",
+        "rows": 327346,
+        "match_share": 0.999997,
+        "dominant_nonzero_offset_min": 60.0,
+        "dominant_nonzero_offset_share": 3e-06,
+        "note": "actual_arr converted to the DESTINATION's local time equals the source clock reading."
+      },
+      {
+        "check": "implied taxi time (actual block - air time) per destination",
+        "status": "pass",
+        "airports_tested": 92,
+        "airports_flagged": [],
+        "overall_median_min": 28.0,
+        "note": "A destination whose median implied taxi time is outside [3, 60] min suggests a time-zone error on that airport's arrivals."
+      },
+      {
+        "check": "scheduled block time vs distance, per destination",
+        "status": "pass",
+        "airports_tested": 92,
+        "airports_flagged": [
+          "HNL"
+        ],
+        "airports_with_hour_signature": [],
+        "note": "A median residual close to a multiple of 60 min at one airport is the signature of a wrong zone there; other flagged airports are usually just unusual routes (check them)."
+      },
+      {
+        "check": "quietest 3-hour window of scheduled departures falls at night",
+        "status": "pass",
+        "quietest_window_start_local_hour": 2,
+        "note": "Only a large whole-file shift moves this window out of the night."
+      }
+    ],
+    "failed": [],
+    "verdict": "pass_with_anchor",
+    "blind_check_sensitivity": [
+      {
+        "shift_hours": -6,
+        "caught_by_blind_checks": true,
+        "by": [
+          "quietest 3-hour window of scheduled departures falls at night"
+        ]
+      },
+      {
+        "shift_hours": -3,
+        "caught_by_blind_checks": true,
+        "by": [
+          "quietest 3-hour window of scheduled departures falls at night"
+        ]
+      },
+      {
+        "shift_hours": -2,
+        "caught_by_blind_checks": false,
+        "by": []
+      },
+      {
+        "shift_hours": -1,
+        "caught_by_blind_checks": false,
+        "by": []
+      },
+      {
+        "shift_hours": 1,
+        "caught_by_blind_checks": false,
+        "by": []
+      },
+      {
+        "shift_hours": 2,
+        "caught_by_blind_checks": false,
+        "by": []
+      },
+      {
+        "shift_hours": 3,
+        "caught_by_blind_checks": false,
+        "by": []
+      },
+      {
+        "shift_hours": 6,
+        "caught_by_blind_checks": true,
+        "by": [
+          "quietest 3-hour window of scheduled departures falls at night"
+        ]
+      }
+    ]
+  },
+  "conflicting_duplicate_groups": 0,
+  "duplicates_removed": 0,
+  "hub_used": [
+    "JFK",
+    "LGA",
+    "EWR"
+  ],
+  "flight_date_differs_from_local_scheduled_dep": 0,
+  "rotations_used": false,
+  "unparseable_scheduled_times_flagged": 0,
+  "cancelled": 8255,
+  "missing_actual_time": 1175,
+  "departed_without_arrival_time": 1175,
+  "arrival_not_after_departure": 0,
+  "dq_issue_counts": {
+    "missing_actual_time": 1175
+  },
+  "rows_clean_total": 336776,
+  "rows_excluded_for_dq": 1175,
+  "share_rows_excluded_for_dq": 0.0035,
+  "rows_used_for_kpis": 327346,
+  "share_rows_used_for_kpis": 0.972,
+  "aircraft_category_counts": {
+    "Narrowbody": 177948,
+    "Regional jet": 95934,
+    "Unknown": 52606,
+    "Widebody": 7346,
+    "Other": 2942
+  },
+  "warnings": [
+    "1175 flights departed but have no arrival time (mostly diversions); they are excluded, not guessed"
+  ]
 }

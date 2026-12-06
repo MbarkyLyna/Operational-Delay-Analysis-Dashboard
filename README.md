@@ -1,105 +1,126 @@
 # Operational Delay Analysis
 
-End-to-end Python project for **structured delay analysis, daily operational-performance review, dashboards and costed recommendations** to improve **on-time performance (OTP)** and **cost optimization** in an airline operations-control setting.
+End-to-end Python project for **structured delay analysis, a daily operational review, a dashboard and costed recommendations**, run on **real flight records**: every scheduled departure from JFK, LGA and EWR in 2013 (336,776 flights) from the U.S. Bureau of Transportation Statistics (BTS) On-Time Performance database.
 
-> **Read this first: the data is simulated.**
-> No real airline data is used or implied. `src/generate_data.py` simulates an operations dataset (scheduled and actual times, delay-cause minutes, aircraft rotations that propagate delay, deliberately injected data-quality defects) so the full pipeline runs end to end. All costs and "addressable share" figures in `config.yaml` are illustrative assumptions. Results shown below describe the simulation, not any real airline. To analyse real operations, plug in a real extract (see [Using real data](#using-real-data)).
+Nothing in the analysis is simulated. Unit tests use a small labelled generator (`tests/conftest.py`) because they need a known ground truth; it never feeds the analysis.
 
----
+## What changed in this version (the four limitations)
 
-## What it does
+| Limitation | What was done |
+|---|---|
+| Simulated data; costs and addressable shares were assumptions | **Data**: real BTS records (via the `nycflights13` package: BTS flights, hourly airport weather, FAA aircraft registry). **Costs**: published BTS Form 41 operating cost per block hour, by aircraft category (FAA *Economic Values for FAA Investment and Regulatory Decisions*, Section 4, Table 4-6); every delay minute is costed between the published *variable* and *total* cost. **Addressable shares are gone**: opportunity is the *measured gap* to the best-quartile peers (cross-fitted, noise floor removed, day-bootstrap range). |
+| Hotspot tests lost power | New test compares a segment with the rest of the network **on the same day** (day fixed effects, precision-weighted, day-clustered standard error). Measured on real flights: an extra 6 min/flight at one airport is found 90% of the time, against 50% for the old test; the false-positive rate stays at nominal (3.6% vs 5%). See `outputs/tables/hotspot_power.csv`. Airports are now tested directly. |
+| Time zones could not be checked | Timestamps are UTC and **cross-checked against clock readings the source publishes independently** (local departure/arrival clock, an independent UTC hour). A constant offset on every row is detected and measured in minutes. Without such anchor columns the pipeline says so, and `blind_check_sensitivity` lists which shifts the anchor-free checks would catch (only 3 h and larger). |
+| Tested on one version set | Test suite run on **four** version sets from the declared floor to the newest (below). Declared ranges now equal the tested span. Results are identical across them. |
 
-| Step | Module | What happens |
-|---|---|---|
-| 1. Data | `src/generate_data.py` | Simulates ~10k flights over 180 days (3 aircraft categories, 15 airports, rotations, weather-warning days) with duplicates, missing times and inconsistent times injected. |
-| 2. Data management | `src/data_management.py` | Normalises text, parses timestamps, removes duplicates, flags (never silently drops) invalid rows, derives delays, rotation position and inbound delay. Writes a data-quality report. |
-| 3. Delay analysis | `src/kpis.py`, `src/analysis.py` | OTP, delay minutes, cost, causes (Pareto), airport/hour/weekday patterns, chi-square test for peak hours, OTP trend regression, logistic delay-risk model. |
-| 4. Daily review | `src/daily_review.py` | One-page morning review: headline KPIs vs the 28-day baseline (z-scores), five worst flights with dominant cause, main causes, watch list. |
-| 5. Recommendations | `src/recommendations.py` | Ranks actions by scenario saving, names the owner entity, and points to where each cause is concentrated. |
-| 6. Dashboard | `dashboard/app.py` | Streamlit app with filters, KPI tiles, trends, causes, airports/hours, daily drill-down, recommendations. |
+## Data, costs and what the source cannot give
+
+| Item | Source |
+|---|---|
+| Flights (schedule, actual delays, carrier, tail, distance, cancellations) | BTS Airline On-Time Performance, 2013, flights departing JFK/LGA/EWR |
+| Weather at the origin, hourly (visibility, precipitation, wind, temperature) | Surface observations bundled in `nycflights13` |
+| Aircraft model per tail number | FAA registry, bundled in `nycflights13`; mapped to Regional jet / Narrowbody / Widebody by model family in `src/real_data.py` |
+| Airport time zones | FAA airport list (IANA names). BQN, SJU, STT and PSE are missing there and set to `America/Puerto_Rico` |
+| Cost per block minute | FAA Table 4-6 (BTS Form 41, Schedule P-5.2), nominal 2018 USD: Regional jet USD 16.7 to 22.9, Narrowbody 60.6 to 69.7, Widebody 123.4 to 141.4 per minute (variable to total) |
+
+**Source limits that change the analysis (they cannot be fixed from this source):**
+- **No delay-cause codes.** The old seven-cause Pareto cannot exist. Replaced by *where* delay arises (before pushback vs. en route/arrival, exactly additive) and *who performs differently under the same conditions* (the benchmark gap). The data cannot say *why*.
+- **Departures only.** The legs flying *into* New York are not in the extract, so aircraft rotations cannot be chained and the inbound-delay feature is gone (`data.rotations: false`).
+- **Cancelled vs. diverted** is not distinguished: no departure = cancelled; departed without an arrival time (1,175 flights) is flagged and excluded, not guessed.
+- **No verified public cancellation cost**, so cancellations are counted, not costed.
 
 ## Quick start
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate            # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-
-python run_pipeline.py               # runs everything, ~10 seconds
-streamlit run dashboard/app.py       # opens the dashboard
-pytest                               # 6 tests
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt                   # includes the nycflights13 data package
+python run_pipeline.py                                # real data, about 90 seconds
+pip install -r requirements-dashboard.txt
+streamlit run dashboard/app.py                        # needs the pipeline to have run first
+pytest                                                # 30 tests, about 70 seconds
 ```
 
-Pre-generated results are already included in `outputs/` so you can browse them without running anything.
+`outputs/` already holds the results of a full run. The raw and cleaned flight tables (~100 MB) are regenerated by the pipeline and git-ignored.
+
+Options: `--input your.csv`, `--days N` (first N days), `--config`, `--base`, `--review-date`, `--skip-power-study`. The dashboard reads `OPS_CONFIG` and `OPS_BASE`.
+
+## Results on the real data (2013, JFK + LGA + EWR departures)
+
+| Metric | Value |
+|---|---|
+| Flights | 336,776 scheduled / 327,346 operated and used for KPIs (8,255 cancelled; 1,175 departed without an arrival time, excluded) |
+| OTP (arrival delay <= 15 min) | 76.3% (95% interval 76.1 to 76.4%) |
+| Delay cost | USD 200.9M (published variable cost) to 238.0M (published total cost); 85% of delay minutes have a published cost row |
+| Where delay arises | 75% before pushback, 25% en route/arrival |
+| Weather (low visibility or precipitation at the origin) | OTP 54.5% vs 78.3% in normal weather; **619k excess delay minutes** (95% range 453k to 786k; USD 23.3M to 27.6M) versus matched normal-weather flights |
+| Largest measured gap: carrier performance in normal weather | **635k delay minutes** above the best-quartile peers (95% range 535k to 734k, 14.6% of all delay minutes), USD 21.8M (variable) to 26.1M (total); EV 42%, B6 19%, MQ 10% of the gap. 308k further minutes were pure selection noise and are subtracted |
+| Schedule load at the origin (same time of day) | 105k minutes (27k to 182k), USD 4.6M to 5.4M; **vanishes against a median benchmark**, so an upper estimate |
+| Carrier performance in adverse weather | 19k minutes, range includes 0: no measurable gap |
+| Peak vs off-peak OTP | 77.1% vs 75.7% (peak is *better*), +1.1 pts after standardising (0.7 to 1.6); the delay builds up later in the day (evening bands have odds ratio 2.0 for being late) |
+| OTP trend | +0.17 pts per 30 days, interval -0.51 to +0.83: no trend |
+| Delay-risk model (last quarter of days held out) | AUC 0.67 (0.65 to 0.69); 0.62 without weather; Brier skill +7.4% |
+| Hotspots (FDR 5%, at least 25% above average) | 28 arrival-delay segments of 129 tested (e.g. TUL, OKC, TYS, DSM, F9, FL, YV, evening departures, precipitation) |
+
+## How the pieces work
+
+**Benchmark gap (`src/opportunity.py`)** replaces the addressable share. For a lever (e.g. carrier) flights are put into strata of comparable operations (origin, quarter, time of day, distance band, weather state). Each entity's mean delay is compared with the 25th percentile of its peers in the same stratum. To avoid the bias of picking the best of noisy means, benchmark and "who is above it" come from a random half of the days and the gap is measured on the other half (both directions, several splits). A placebo run (entity labels shuffled inside each stratum and day) gives the gap that noise alone produces; it is subtracted and reported. Ranges are day-level bootstrap intervals of the whole procedure. Sensitivity to the benchmark quantile (10th/25th/50th) is reported. Weather exposure uses a fixed large benchmark (normal-weather flights), so no cross-fitting is needed.
+
+**Hotspots (`src/hotspots.py`)** `fe_cluster_p` is the day-matched, cluster-robust test; `power_study` injects extra minutes into real flights (labels shuffled inside each day so no real effect is left) and compares it with the old signed-rank test. Result (90 destination airports, 30 targets per delta):
+
+| extra minutes | old test detects | new test detects |
+|---|---|---|
+| 2 | 17% | 33% |
+| 4 | 40% | 63% |
+| 6 | 50% | 90% |
+| 8 | 77% | 97% |
+
+**Time zones (`src/timecheck.py`, `src/tztools.py`)** All timestamps are naive UTC; airport-local hours use IANA zones (hour-of-day, weekday and `flight_date` are origin-local). Checks that ran on the real extract: scheduled departure vs an independent UTC hour (100% match), scheduled and actual departure vs the origin-local clock (100%), actual arrival vs the **destination**-local clock (99.9997%). Anchor-free checks: implied taxi time per destination, block time vs distance per destination, quietest hours of the day. A failed check stops the pipeline (`time_check.strict`).
+
+## Using your own data
+
+Required columns: `flight_date, flight_no, aircraft_category, origin, destination, scheduled_dep, scheduled_arr, actual_dep, actual_arr, cancelled` (timestamps in **UTC**). Optional columns unlock more: `tail` (rotations, set `data.rotations: true`), `carrier`, `origin_tz`/`dest_tz` (IANA zones, local hours), `distance_mi`, `air_time_min`, `visibility_mi`, `precip_in`, wind/temperature columns, and the anchor columns `anchor_sched_dep_hour_utc`, `src_sched_dep_clock`, `src_dep_clock`, `src_arr_clock`. **Provide at least one anchor if you can**: without it a whole-file shift of 1 to 2 hours is invisible. Every `aircraft_category` needs a cost row in `config.yaml` or must be listed under `cost.uncosted_categories`; otherwise the pipeline stops.
+
+## Version support
+
+| Python | pandas | numpy | scipy | scikit-learn | matplotlib | Result |
+|---|---|---|---|---|---|---|
+| 3.10 | 2.0.3 | 1.24.4 | 1.10.1 | 1.3.2 | 3.7.5 | 30/30 tests, full pipeline run |
+| 3.11 | 2.2.3 | 1.26.4 | 1.13.1 | 1.5.2 | 3.9.2 | 30/30 tests |
+| 3.12 | 2.3.3 | 2.2.6 | 1.15.3 | 1.7.2 | 3.10.7 | 30/30 tests |
+| 3.13 | 3.0.5 | 2.5.3 | 1.18.1 | 1.9.1 | 3.11.2 | 30/30 tests, full pipeline run, dashboard run (Streamlit 1.68.0 `AppTest`) |
+
+The full pipeline gives identical OTP, costs and benchmark gaps on the 3.10 and 3.13 sets. Exact pins are in `constraints/`; the CI workflow (`.github/workflows/ci.yml`) runs the same four sets. Versions *between* these points were not run.
 
 ## Project structure
 
 ```
-ops-delay-analysis/
-├── README.md
-├── config.yaml              # all assumptions in one place (fleet, costs, thresholds)
-├── requirements.txt
-├── run_pipeline.py          # one command, end to end
-├── src/
-│   ├── config.py
-│   ├── generate_data.py     # simulated data (clearly not real)
-│   ├── data_management.py   # cleaning, validation, derived fields
-│   ├── kpis.py              # KPI definitions and summary tables
-│   ├── analysis.py          # statistics, risk model, figures
-│   ├── daily_review.py      # morning review report
-│   └── recommendations.py   # ranked, costed actions
-├── dashboard/app.py         # Streamlit dashboard
-├── tests/test_pipeline.py
-├── data/
-│   ├── raw/flights_raw.csv          # simulated, with defects
-│   └── processed/flights_clean.csv  # cleaned and enriched
-└── outputs/
-    ├── daily_review_<date>.md
-    ├── recommendations.md / .csv
-    ├── data_quality_report.json
-    ├── tables/                      # KPI tables (CSV)
-    └── figures/                     # PNG charts
+config.yaml            costs (with source), thresholds, benchmark and hotspot settings
+run_pipeline.py        one command, end to end
+src/real_data.py       builds the real table from nycflights13 (UTC conversion, weather join, aircraft category)
+src/tztools.py         time-zone helpers
+src/timecheck.py       time-zone consistency checks
+src/data_management.py cleaning, validation, local-time and weather/load fields
+src/costs.py           published cost rates
+src/kpis.py            OTP, delay cost, delay stages, weather
+src/opportunity.py     benchmark gap with noise floor and bootstrap
+src/hotspots.py        day-matched hotspot test and power study
+src/analysis.py        peak test, trend, risk model, tables, figures
+src/daily_review.py    morning review
+src/recommendations.py ranked, costed actions
+dashboard/app.py       Streamlit dashboard
+tests/                 30 tests (unit tests with a labelled generator; real-data tests)
+constraints/           exact version sets that were tested
 ```
 
-## KPI definitions
+## Limitations that remain
 
-- **OTP**: share of *operated* flights with arrival delay <= 15 minutes (threshold in `config.yaml`).
-- **Operated flight**: not cancelled and passing data-quality checks.
-- **Delay cost**: positive arrival-delay minutes x assumed EUR per minute for the aircraft category.
-- **Cause cost**: attributed delay minutes of that cause x the same per-minute rate. Delay causes are the departure-side delay minutes recorded per cause (simplified groups loosely inspired by delay-code families); *reactionary* means delay inherited from a late inbound aircraft.
-- **Daily review z-score**: today's value against the mean and standard deviation of the previous 28 days; |z| > 1.5 is flagged.
-
-## Example results (simulated data, seed 42)
-
-| Metric | Value |
-|---|---|
-| Rows raw / used for KPIs | 10,110 / 9,883 (30 duplicates removed, 50 missing times and 20 inconsistent times flagged) |
-| OTP | 80.3% |
-| Peak hours (07-09h, 16-18h) vs off-peak OTP | 79.0% vs 80.9%, chi-square p = 0.031 |
-| OTP trend | +0.20 points per 30 days, p = 0.63 (no significant trend) |
-| Delay-risk model, held-out AUC | 0.70 |
-| Strongest model effect | inbound delay of the previous leg, odds ratio 2.7 per standard deviation |
-| Largest cost cause | Reactionary delay, 27% of attributed minutes |
-
-See `outputs/recommendations.md` for the ranked actions and `outputs/figures/` for charts. These numbers are properties of the simulation (for instance, the strong inbound-delay effect exists because the simulator propagates delay along rotations); they illustrate the method, not a finding about any real operation.
-
-## Using real data
-
-1. Export your flight table with these columns (see `REQUIRED_COLUMNS` in `src/data_management.py`):
-   `flight_date, flight_no, tail, aircraft_category, origin, destination, scheduled_dep, scheduled_arr, actual_dep, actual_arr, cancelled, weather_warning` plus one minutes column per cause: `delay_min_pax_baggage, delay_min_aircraft_ramp, delay_min_technical, delay_min_crew_flight_ops, delay_min_weather, delay_min_atc_airport, delay_min_reactionary`.
-2. Adjust `config.yaml`: cost per delay minute, OTP target, addressable shares.
-3. Run `python run_pipeline.py --input path/to/your_flights.csv`.
-
-If your source uses delay codes, map them to the cause groups above in a small pre-processing step before step 3.
-
-## Limitations
-
-- **Simulated data**: conclusions are illustrative only.
-- **Costs and addressable shares are assumptions.** Savings rank actions; they are not forecasts.
-- **Hotspot detection is descriptive.** Segments are flagged when >= 150 flights and >= 25% above average, without a significance test, so some hotspots can be noise.
-- **The risk model is a baseline.** Logistic regression with a handful of pre-departure features; no calibration analysis, cross-validation or time-based split.
-- **Simplified cause groups** and a simplified single-hub network.
-
-## Possible extensions
-
-Time-based train/test split and calibration plots; survival or quantile models for delay length; real weather feed; cost model by delay-minute band; scheduled email of the daily review.
+- **One year, one metro area, one set of three airports (2013).** Delay patterns there (EV, B6, MQ as outliers) are not a statement about today or other airports.
+- **Costs are industry averages by aircraft category**, in 2018 dollars applied to 2013 flights (no inflation adjustment), direct operating cost only: no passenger time, compensation or knock-on effects. The 15.6% of flights whose aircraft is not in the registry extract, and 0.9% of other aircraft types, have no published row: they count in minutes and OTP, not in dollars. The model-to-category mapping (regional jet / narrowbody / widebody by family) is mine and was checked against the models present, not against an official list.
+- **A gap is not a forecast.** It is what comparable peers already achieve under the observed conditions. Fleet, gate layout and network structure are not observed and may explain part of it. Levers overlap and must not be added.
+- **Strata are coarse.** Carrier comparisons control for origin, quarter, time of day, distance and weather state, not for destination airport or aircraft type.
+- **The noise-floor correction is empirical**, not exact; the interval is point +/- 1.96 bootstrap standard errors.
+- **Hotspot tests** compare means; delay is heavy-tailed, though with ~300 day clusters the t-test held its size in the shuffle test (3.6%). Aircraft-level clustering is not modelled. With real data, many segments genuinely differ (28 of 129 flagged), so "hotspot" means "reliably worse", not "worth acting on".
+- **Time zones:** anchor columns here come from the same BTS source, so they confirm that the UTC conversion and arrival-date logic are right; they cannot prove BTS itself used the right zone. Whole-file shifts of 1 to 2 hours are invisible without anchors.
+- **Weather** is the observed hourly value at the origin only (no destination weather, no forecast), so the risk model's weather contribution is an upper bound.
+- **The risk model** is a baseline (logistic regression, AUC 0.67), not a deployable predictor.
+- **Not run here:** the GitHub Actions workflow itself (the equivalent commands were run locally); Streamlit versions other than 1.68.0; a browser session of the dashboard (it was run with Streamlit's `AppTest`).
