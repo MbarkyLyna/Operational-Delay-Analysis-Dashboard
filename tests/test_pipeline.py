@@ -14,9 +14,9 @@ def test_rates_are_block_hour_weighted_published_values(cfg):
     r = load_rates(cfg)
     rj = cfg["cost"]["form41_2018_per_block_hour"]["Regional jet"]
     hours = sum(x["block_hours"] for x in rj)
-    assert r["low"]["Regional jet"] == pytest.approx(sum(x["variable"] * x["block_hours"] for x in rj) / hours / 60)
+    assert r["low"]["Regional jet"] == pytest.approx(sum(x["variable"] * x["block_hours"] for x in rj) / hours / 60 * r["price_factor"])
     assert r["low"]["Narrowbody"] < r["high"]["Narrowbody"] < r["high"]["Widebody"]
-    assert 55 < r["low"]["Narrowbody"] < 70           # about USD 60 per block minute
+    assert 50 < r["low"]["Narrowbody"] < 65           # about USD 56 per block minute in 2013 dollars
 
 
 def test_unknown_category_is_an_error_not_a_zero(cfg, rates):
@@ -238,3 +238,68 @@ def test_pipeline_runs_end_to_end_on_real_data(real, tmp_path):
     assert out["report"]["time_check"]["verdict"] == "pass_with_anchor"
     text = (tmp_path / "outputs" / "recommendations.md").read_text()
     assert "SIMULATED" not in text and "EUR" not in text
+
+
+# ---------------------------------------------------------------- price index
+def test_costs_are_deflated_with_the_published_cpi_ratio(cfg):
+    import copy
+    nominal = copy.deepcopy(cfg)
+    nominal["cost"]["price_index"]["target_year"] = None
+    f = 232.957 / 251.107
+    a, b = load_rates(cfg), load_rates(nominal)
+    assert a["price_factor"] == pytest.approx(f, rel=1e-9) and b["price_factor"] == 1.0
+    for cat in b["low"]:
+        assert a["low"][cat] == pytest.approx(b["low"][cat] * f, rel=1e-9)
+        assert a["high"][cat] == pytest.approx(b["high"][cat] * f, rel=1e-9)
+
+
+# ---------------------------------------------------------------- tail (aircraft) clustering
+def test_two_way_test_equals_day_clustered_test_when_every_flight_has_its_own_tail():
+    r = np.random.default_rng(1)
+    n = 20000
+    day = r.integers(0, 60, n)
+    x = r.random(n) < 0.1
+    y = r.exponential(10, n) + (day % 7) + 3 * x
+    tab = hotspots.DayTable(day, np.where(x, "a", "b"), y)
+    d, w = tab.contrasts(0)
+    tw = hotspots.TwoWay(day, np.array([f"t{i}" for i in range(n)]), y)
+    assert tw.p(x) == pytest.approx(hotspots.fe_cluster_p(d, w), rel=1e-6)
+
+
+def test_delay_habits_of_a_few_aircraft_are_not_mistaken_for_a_segment_effect():
+    """A carrier that owns only 12 aircraft, each with its own persistent delay level: day-clustered errors call it
+    a hotspot (thousands of flights), aircraft-clustered errors see only 12 independent units."""
+    op = _op(make_flights(days=150, per_day=300, seed=5))
+    r = np.random.default_rng(2)
+    m = (op["carrier"] == "DD").to_numpy()
+    tails = [f"X{i}" for i in range(12)]
+    habit = dict(zip(tails, r.normal(2.0, 8.0, 12)))
+    op.loc[m, "tail"] = r.choice(tails, m.sum())
+    op.loc[m, "pos_delay"] = op.loc[m, "pos_delay"] + op.loc[m, "tail"].map(habit)
+    hc = {**cfg_hot(), "min_flights": 100}
+    day_only = hotspots.segment_table(op, "pos_delay", "carrier", "fe").set_index("segment").loc["DD"]
+    two_way = hotspots.segment_table(op, "pos_delay", "carrier", "fe2").set_index("segment").loc["DD"]
+    assert day_only["p"] < 1e-6          # thousands of flights: looks decisive when only days are clustered
+    assert two_way["p"] > 0.05           # 12 aircraft: not distinguishable from their own habits
+
+
+def cfg_hot():
+    from src.config import load_config
+    return load_config()["hotspots"]
+
+
+# ---------------------------------------------------------------- fleet-confounded carrier gap
+def test_gap_that_is_only_fleet_mix_shrinks_when_aircraft_category_is_held_constant(cfg, rates):
+    df, _ = dm.clean_flights(make_flights(days=120, seed=4), hub=["JFK"], rotations=False)
+    op = kpis.operated(df).copy()
+    r = np.random.default_rng(0)
+    rj = np.where(op["carrier"] == "DD", r.random(len(op)) < 0.9, r.random(len(op)) < 0.1)
+    op["aircraft_category"] = np.where(rj, "Regional jet", "Narrowbody")
+    op["arr_delay_min"] = op["arr_delay_min"] + 10.0 * rj            # regional jets are slower, whoever flies them
+    base = ["origin", "hour_band", "distance_band"]
+    lv = opportunity.Lever("carrier", "carrier", "carrier", base + ["aircraft_category"], None, owner="x", action="y",
+                           ladder=[("without aircraft category", base), ("with aircraft category (headline)", base + ["aircraft_category"])])
+    res = opportunity.lever_opportunity(op, lv, rates, cfg["opportunity"], seed=1)
+    lad = res["strata_ladder"]
+    assert lad["without aircraft category"]["gap"][0] > 3 * lad["with aircraft category (headline)"]["gap"][0]
+    assert 0 < lad["with aircraft category (headline)"]["support"] <= 1

@@ -1,2 +1,3 @@
 -r requirements.txt
-streamlit>=1.68,<1.69      # only 1.68.0 was run (Streamlit AppTest); other releases are untested
+streamlit>=1.40,<1.69
+# tested with Streamlit 1.40.2, 1.55.0 and 1.68.0 (see .github/workflows/ci.yml)

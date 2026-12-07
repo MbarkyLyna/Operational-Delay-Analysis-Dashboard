@@ -50,14 +50,20 @@ def build_recommendations(df: pd.DataFrame, result: dict, cfg: dict) -> pd.DataF
             outcome = "arrival"
             h = result["hotspots"][outcome]
             h = h[h["dimension"].isin(dims)]
-            hot_txt = " Hotspots (day-matched test, FDR 5%): " + hs.describe(h, avg_of[outcome]) + "."
+            hot_txt = " Hotspots (day-matched test, day- and aircraft-clustered errors, FDR 5%): " + hs.describe(h, avg_of[outcome]) + "."
+        ladder = raw[r.lever].get("strata_ladder", {})
+        ladder_txt = ""
+        if ladder:
+            ladder_txt = " Controls ladder (gap in min; share of flights that have a valid benchmark): " + "; ".join(
+                f"{n} {v['gap'][0]:,.0f} ({v['support']:.0%})" for n, v in ladder.items()
+            ) + ". Flights without a valid benchmark are unmeasured, not shown to be zero; carriers that fly one aircraft type cannot be compared with same-type peers everywhere."
         finding = (
             f"{lv.label}: delay {r.gap_minutes:,.0f} min above the best-quartile peers "
             f"(95% range {r.gap_minutes_lo:,.0f} to {r.gap_minutes_hi:,.0f}; {r.share_of_delay_minutes:.1%} of all delay minutes; "
             f"{r.noise_floor_minutes_removed:,.0f} min of pure selection noise already removed). "
             f"Largest contributors: {_entity_text(ent, lv.entity)}. "
             f"Benchmark sensitivity: {r.gap_minutes_q10:,.0f} min against the 10th percentile, {r.gap_minutes_q50:,.0f} min against the median."
-            + hot_txt
+            + ladder_txt + hot_txt
         )
         rows.append({
             "lever": r.lever, "label": lv.label, "finding": finding, "recommended_action": lv.action, "owner": lv.owner,
@@ -127,6 +133,14 @@ def to_markdown(recs: pd.DataFrame, result: dict, cfg: dict, report: dict | None
             f"Brier skill vs prevalence-only baseline {m['brier_skill']:+.1%}, forward-chaining CV AUC {m['cv_auc_mean']:.2f}. "
             "Weather is the observed value, so a real forecast would do worse."
         )
+        g = m.get("gbm")
+        if g:
+            lines.append(
+                f"- Gradient-boosted challenger (same features and split): AUC {g['auc_test']:.2f} "
+                f"(95% interval {g['auc_ci_lo']:.2f} to {g['auc_ci_hi']:.2f}), Brier skill {g['brier_skill']:+.1%}, "
+                f"calibration error {g['calibration_error']:.3f} (logistic: {m['calibration_error']:.3f}). "
+                f"A non-linear model adds {g['auc_test'] - m['auc_test']:+.2f} AUC."
+            )
     else:
         lines.append(f"- Delay-risk model not fitted: {m.get('reason', 'unavailable')}.")
     if report:
@@ -150,7 +164,7 @@ def to_markdown(recs: pd.DataFrame, result: dict, cfg: dict, report: dict | None
         "## How to read the numbers",
         "- **Gap, not forecast.** The gap is delay that comparable peers under the same observed conditions already avoid. Differences the data cannot see (fleet, gates, network structure) may explain part of it, and capturing a gap needs real operational change.",
         "- **Not additive.** The levers overlap (a carrier's slow turnarounds also show up inside the load comparison). Do not add the rows up.",
-        "- **Costs** are the FAA/BTS Form 41 published values in 2018 USD applied to 2013 flights, without inflation adjustment; the two bounds are the published variable and total cost per block minute.",
+        f"- **Costs** are the FAA/BTS Form 41 published values (2018 USD), deflated to 2013 dollars with the BLS CPI-U ratio ({result['rates'].get('price_factor', 1):.4f}); the two bounds are the published variable and total cost per block minute.",
         "- **Annualisation** is only produced when the data covers at least "
         f"{cfg['opportunity'].get('min_days_for_annualisation', 300)} days, because delay is seasonal.",
         "",

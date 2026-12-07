@@ -12,7 +12,7 @@ _Generated from the data extract named in the README (real BTS flights in the sh
   - Binomial check against the pooled baseline rate: p = 9.9e-12 (accounts for today's volume; the z-score does not)
   - Same weekday in the baseline: mean OTP 54.8% over 4 days
 - Average arrival delay: 12.4 min, 90th percentile 35 min
-- Delay cost (published Form 41 rates, variable to total): USD 353,799 to 420,595 (28-day mean of the variable bound USD 746,858, z = -0.90, normal); 89% of delay minutes have a published cost
+- Delay cost (published Form 41 rates, variable to total): USD 328,227 to 390,195 (28-day mean of the variable bound USD 692,876, z = -0.90, normal); 89% of delay minutes have a published cost
 
 ## Five most delayed flights
 | Flight | Route | Tail | Arrival delay (min) | Where the delay arose |
@@ -24,8 +24,8 @@ _Generated from the data extract named in the README (real BTS flights in the sh
 | EV4140 | EWR-ATL | N16999 | 173 | Departure delay (before pushback) |
 
 ## Where today's delay arose (the source has no cause codes)
-- Departure delay (before pushback): USD 211,565 (6,131 min, 65% of delay minutes)
-- En route / arrival (taxi, airborne, ATC, gate): USD 142,235 (3,309 min, 35% of delay minutes)
+- Departure delay (before pushback): USD 196,273 (6,131 min, 65% of delay minutes)
+- En route / arrival (taxi, airborne, ATC, gate): USD 131,954 (3,309 min, 35% of delay minutes)
 
 ## Watch list
 - DEN: OTP 53% over 17 flights

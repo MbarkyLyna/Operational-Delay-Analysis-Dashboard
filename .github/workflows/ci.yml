@@ -22,11 +22,15 @@ jobs:
       - run: python run_pipeline.py --days 30 --skip-power-study --base "$RUNNER_TEMP/ops"
   dashboard:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        streamlit: ["1.40.2", "1.55.0", "1.68.0"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.13"}
-      - run: pip install -r requirements-dashboard.txt -c constraints/py313-latest.txt
+      - run: pip install -r requirements-dashboard.txt -c constraints/py313-latest.txt "streamlit==${{ matrix.streamlit }}"
       - run: python run_pipeline.py --days 30 --skip-power-study --base "$RUNNER_TEMP/ops"
       - run: |
           OPS_BASE="$RUNNER_TEMP/ops" python - <<'PY'

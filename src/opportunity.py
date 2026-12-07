@@ -50,6 +50,9 @@ class Lever:
     min_peers: int | None = None
     quantile: float | None = None       # overrides opportunity.benchmark_quantile (0 = best peer)
     note: str = ""
+    # Extra strata added one step at a time to show how the gap shrinks as more is held constant
+    # (reported as `strata_ladder`; the headline uses `strata`).
+    ladder: list[tuple[str, list[str]]] = field(default_factory=list)
 
 
 ADVERSE = ["Low visibility (<3 mi)", "Precipitation"]
@@ -57,14 +60,20 @@ ADVERSE = ["Low visibility (<3 mi)", "Precipitation"]
 LEVERS = [
     Lever(
         "carrier_normal", "Carrier performance in normal weather", "carrier",
-        ["origin", "quarter", "hour_band", "distance_band"], {"weather_state": ["Normal"]},
+        ["origin", "quarter", "hour_band", "distance_band", "aircraft_category"], {"weather_state": ["Normal"]},
+        ladder=[("without aircraft category", ["origin", "quarter", "hour_band", "distance_band"]),
+                ("with aircraft category (headline)", ["origin", "quarter", "hour_band", "distance_band", "aircraft_category"]),
+                ("with aircraft category and destination", ["origin", "quarter", "hour_band", "distance_band", "aircraft_category", "destination"])],
         owner="Carrier operations control",
         action="Benchmark turnaround, boarding and dispatch practice against the best-performing peers on the same airports and time bands; "
                "target the carriers and time bands with the largest gap first.",
     ),
     Lever(
         "carrier_adverse", "Carrier performance in adverse weather", "carrier",
-        ["origin", "hour_band", "distance_band", "weather_state"], {"weather_state": ADVERSE},
+        ["origin", "hour_band", "distance_band", "weather_state", "aircraft_category"], {"weather_state": ADVERSE},
+        ladder=[("without aircraft category", ["origin", "hour_band", "distance_band", "weather_state"]),
+                ("with aircraft category (headline)", ["origin", "hour_band", "distance_band", "weather_state", "aircraft_category"]),
+                ("with aircraft category and destination", ["origin", "hour_band", "distance_band", "weather_state", "aircraft_category", "destination"])],
         owner="Operations control / flight dispatch",
         action="Pre-plan contingency for low-visibility and precipitation hours (earlier cancellations/swaps, buffers, de-icing and gate resources) "
                "and compare recovery against the best-performing carriers in the same conditions.",
@@ -141,6 +150,22 @@ def _prepare(op: pd.DataFrame, lever: Lever, rates: dict, permute_seed: int | No
         entity_names=np.array(sorted(d[lever.entity].unique(), key=str)), n_days=int(frame["day"].max()) + 1,
         total_minutes=float(y.sum()), total_cost_low=float(frame["yr_low"].sum()), total_cost_high=float(frame["yr_high"].sum()),
     )
+
+
+def support_share(c: _Cells, min_cell: int, min_peers: int) -> float:
+    """Share of flights that sit in a stratum where a benchmark can be set at all.
+
+    A cell counts when it would still hold `min_cell` flights in one half of the days (cross-fitting uses
+    half-samples); a stratum counts when at least `min_peers` cells qualify. Whatever is outside has no valid
+    benchmark, so its gap is unmeasured (counted as zero), not shown to be zero.
+    """
+    C = len(c.cell_stratum)
+    n = np.bincount(c.cell, weights=c.n, minlength=C)
+    elig = n / 2 >= min_cell
+    peers = pd.Series(elig.astype(int)).groupby(c.cell_stratum).sum()
+    ok_strata = set(peers[peers >= min_peers].index)
+    covered = elig & np.isin(c.cell_stratum, list(ok_strata))
+    return float(n[covered].sum() / max(n.sum(), 1.0))
 
 
 def _half_gap(c: _Cells, wa: np.ndarray, wb: np.ndarray, q: float, min_cell: int, min_peers: int):
@@ -223,6 +248,14 @@ def lever_opportunity(op: pd.DataFrame, lever: Lever, rates: dict, ocfg: dict, s
     gross = point.copy()
     point = np.maximum(gross - null, 0.0)
     se = boots.std(axis=0, ddof=1)
+    ladder = {}
+    for name, strata in lever.ladder:
+        lv2 = Lever(lever.key, lever.label, lever.entity, strata, lever.where, min_peers=lever.min_peers, quantile=lever.quantile)
+        c2 = _prepare(op, lv2, rates)
+        g2 = _estimate(c2, np.ones(c2.n_days), q, min_cell, peers, reps, np.random.default_rng(seed + 3))
+        nl = np.mean([_estimate(_prepare(op, lv2, rates, permute_seed=seed * 1000 + k), np.ones(c2.n_days), q, min_cell, peers, reps,
+                                np.random.default_rng(seed + 7 + k)) for k in range(ocfg.get("null_permutations", 5))], axis=0)
+        ladder[name] = {"gap": np.maximum(g2 - nl, 0.0), "strata": strata, "support": support_share(c2, min_cell, peers)}
     ent_tbl = pd.DataFrame({lever.entity: c.entity_names, "gap_minutes": ent}).sort_values("gap_minutes", ascending=False)
     ent_tbl["share_of_gap"] = ent_tbl["gap_minutes"] / ent_tbl["gap_minutes"].sum() if ent_tbl["gap_minutes"].sum() > 0 else 0.0
     return {
@@ -231,7 +264,7 @@ def lever_opportunity(op: pd.DataFrame, lever: Lever, rates: dict, ocfg: dict, s
         # point +/- 1.96 bootstrap standard errors (the percentile interval is shifted by the resampling bias of
         # a benchmark-based estimator; the standard error is not)
         "ci_lo": np.maximum(point - 1.96 * se, 0.0), "ci_hi": point + 1.96 * se,
-        "sensitivity": {k: np.maximum(v - null, 0.0) for k, v in sens.items()},
+        "sensitivity": {k: np.maximum(v - null, 0.0) for k, v in sens.items()}, "strata_ladder": ladder,
         "entities": ent_tbl.reset_index(drop=True),
         "total_minutes": c.total_minutes, "total_cost_low": c.total_cost_low, "total_cost_high": c.total_cost_high,
         "n_days": c.n_days,
@@ -341,6 +374,10 @@ def opportunity_table(res: dict, span_days: int, min_days_for_annualisation: int
         for q, s in v["sensitivity"].items():
             row[f"gap_minutes_q{int(round(q * 100)):02d}"] = s[0]
             row[f"gap_usd_low_bound_q{int(round(q * 100)):02d}"] = s[1]
+        for name, v2 in v.get("strata_ladder", {}).items():
+            tag = "base" if name.startswith("without") else ("fleet_dest" if "destination" in name else "fleet")
+            row[f"gap_minutes_strata_{tag}"] = v2["gap"][0]
+            row[f"benchmarkable_share_strata_{tag}"] = v2["support"]
         row["annualised_gap_usd_low_bound"] = m[1] * 365 / span_days if span_days >= min_days_for_annualisation else np.nan
         rows.append(row)
     out = pd.DataFrame(rows)

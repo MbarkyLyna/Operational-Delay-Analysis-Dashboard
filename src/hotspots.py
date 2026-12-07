@@ -10,6 +10,12 @@ Two within-day tests live here:
   * `legacy_wilcoxon_p`       the earlier test: signed-rank test on the daily contrasts, every day weighted
                               equally. Kept ONLY so the power study can compare the two.
 
+  * `TwoWay.p`      (default when tail numbers exist) same estimator, but the standard error is clustered
+                              by day AND by aircraft (tail number), Cameron-Gelbach-Miller two-way: the same
+                              aircraft flies several segments the same day and keeps its delay habits all
+                              year, so flights of one tail are not independent either. Needs only the tail
+                              number of each flight, not complete rotations.
+
 Why the new one has more power: the signed-rank test throws away the size of each day's contrast and counts a
 day with 2 segment flights as much as a day with 40. The weighted contrast uses both, and the clustered
 standard error still respects that flights of one day are dependent. `power_study` measures the gain on the
@@ -86,6 +92,60 @@ def fe_cluster_p(d: np.ndarray, w: np.ndarray, min_days: int = 5) -> float:
     return float(stats.t.sf(theta / np.sqrt(var), df=G - 1))
 
 
+class TwoWay:
+    """Day-fixed-effect segment contrast with day, tail and day x tail clustered errors (two-way CGM).
+
+    The estimator is the same precision-weighted day-matched contrast as `fe_cluster_p`; only the variance
+    differs: V = V_day + V_tail - V_(day x tail), each a cluster-robust sandwich of the per-flight scores.
+    If V comes out below the day-only variance (possible with two-way estimates) the day-only variance is kept.
+    Degrees of freedom: min(number of days, number of tail clusters) - 1.
+    """
+
+    def __init__(self, day: np.ndarray, tail: np.ndarray, y: np.ndarray):
+        self.day, self.y = day, np.asarray(y, float)
+        self.n_days = int(day.max()) + 1
+        t = pd.Series(tail).replace("", np.nan)
+        codes = pd.factorize(t)[0].astype(np.int64)
+        miss = codes < 0
+        codes[miss] = codes.max() + 1 + np.arange(miss.sum())      # untagged flights: one cluster each
+        self.tail = codes
+        self.n_tails = int(codes.max()) + 1
+        self.inter = pd.factorize(codes * self.n_days + day)[0]
+        self.n_inter = int(self.inter.max()) + 1
+        self.set_y(self.y)
+
+    def set_y(self, y: np.ndarray):
+        self.y = np.asarray(y, float)
+        self.tot_n = np.bincount(self.day, minlength=self.n_days).astype(float)
+        mean = np.bincount(self.day, weights=self.y, minlength=self.n_days) / np.maximum(self.tot_n, 1)
+        self.c = self.y - mean[self.day]           # outcome minus the mean of ALL flights of that day
+
+    def p(self, x: np.ndarray, min_days: int = 5) -> float:
+        """One-sided p that the segment (boolean mask x) is worse than the rest on the same day."""
+        n1 = np.bincount(self.day[x], minlength=self.n_days).astype(float)
+        ok = (n1 > 0) & (n1 < self.tot_n)
+        if ok.sum() < min_days:
+            return 1.0
+        pd_ = n1 / self.tot_n
+        den = float((n1 * (1 - pd_))[ok].sum())
+        if den <= 0:
+            return 1.0
+        theta = float(self.c[x].sum() / den)
+        xt = x - pd_[self.day]
+        s = np.where(np.isin(self.day, np.flatnonzero(ok)), xt * self.c - theta * xt * xt, 0.0)
+        S_d = np.bincount(self.day, weights=s, minlength=self.n_days)
+        S_t = np.bincount(self.tail, weights=s, minlength=self.n_tails)
+        S_i = np.bincount(self.inter, weights=s, minlength=self.n_inter)
+        G = int(ok.sum())
+        v_day = float((S_d ** 2).sum()) * G / (G - 1)
+        v = float((S_d ** 2).sum() + (S_t ** 2).sum() - (S_i ** 2).sum())
+        v = max(v, v_day) / den ** 2
+        if v <= 0:
+            return 0.0 if theta > 0 else 1.0
+        df = max(min(G, self.n_tails) - 1, 1)
+        return float(stats.t.sf(theta / np.sqrt(v), df=df))
+
+
 def legacy_wilcoxon_p(d: np.ndarray, w: np.ndarray, min_days: int = 5) -> float:
     if len(d) < min_days or np.all(d == 0):
         return 1.0
@@ -110,15 +170,21 @@ def segment_table(op: pd.DataFrame, ycol: str, by: str, method: str = "fe", y: n
     sv = op[by].to_numpy() if seg is None else seg
     day = pd.factorize(op["flight_date"], sort=True)[0]
     tab = DayTable(day, sv, yv)
+    tw = TwoWay(day, op["tail"].to_numpy(), yv) if method == "fe2" and "tail" in op.columns else None
+    if method == "fe2" and tw is None:
+        method = "fe"
     rows = []
     if by == "weekday":
         wd = op.groupby(day)["weekday"].first().to_numpy()
         dm = np.where(tab.tot_n > 0, tab.tot_s / np.maximum(tab.tot_n, 1), np.nan)
         keep = ~np.isnan(dm)
+    tab_codes = pd.factorize(sv, sort=True)[0]
     for i, name in enumerate(tab.names):
         n = int(tab.n[i].sum())
         if by == "weekday":
             p = _weekday_p(dm[keep], wd[keep], name)
+        elif tw is not None:
+            p = tw.p(tab_codes == i)
         else:
             d, w = tab.contrasts(i)
             p = fe_cluster_p(d, w) if method == "fe" else legacy_wilcoxon_p(d, w)
@@ -126,14 +192,23 @@ def segment_table(op: pd.DataFrame, ycol: str, by: str, method: str = "fe", y: n
     return pd.DataFrame(rows)
 
 
-def find_hotspots(op: pd.DataFrame, ycol: str, hcfg: dict, dims=DIMENSIONS, method: str = "fe") -> pd.DataFrame:
-    """Segments clearly worse than the rest: size AND effect AND FDR-controlled significance."""
+def find_hotspots(op: pd.DataFrame, ycol: str, hcfg: dict, dims=DIMENSIONS, method: str | None = None) -> pd.DataFrame:
+    """Segments clearly worse than the rest: size AND effect AND FDR-controlled significance.
+
+    Default test: day-matched contrast with day x tail two-way clustered errors when tail numbers exist
+    (`fe2`), otherwise day-clustered only (`fe`). With `fe2` the day-only verdict is kept next to it
+    (`q_day_only`, `hotspot_day_only`) so the effect of the extra clustering is visible.
+    """
+    if method is None:
+        method = "fe2" if "tail" in op.columns and op["tail"].replace("", np.nan).notna().mean() > 0.5 else "fe"
     avg = float(op[ycol].mean())
     parts = []
     for by, label in dims:
         if by not in op.columns:
             continue
         t = segment_table(op, ycol, by, method)
+        if method == "fe2":
+            t["p_day_only"] = segment_table(op, ycol, by, "fe")["p"].to_numpy()
         t = t[(t["n"] >= hcfg["min_flights"]) & (t["n"] < len(op))]
         t.insert(0, "dimension", label)
         parts.append(t)
@@ -143,6 +218,9 @@ def find_hotspots(op: pd.DataFrame, ycol: str, hcfg: dict, dims=DIMENSIONS, meth
     out["q"] = bh_qvalues(out["p"].to_numpy())
     out["ratio"] = out["mean"] / avg if avg > 0 else np.nan
     out["hotspot"] = (out["q"] < hcfg["fdr_alpha"]) & (out["ratio"] >= hcfg["min_ratio"])
+    if "p_day_only" in out:
+        out["q_day_only"] = bh_qvalues(out["p_day_only"].to_numpy())
+        out["hotspot_day_only"] = (out["q_day_only"] < hcfg["fdr_alpha"]) & (out["ratio"] >= hcfg["min_ratio"])
     return out.sort_values(["hotspot", "ratio"], ascending=[False, False]).reset_index(drop=True)
 
 
@@ -186,20 +264,31 @@ def power_study(op: pd.DataFrame, hcfg: dict, seed: int = 42, ycol: str = "pos_d
     rng = np.random.default_rng(seed)
     targets = list(rng.choice(eligible, size=min(n_targets, len(eligible)), replace=False))
 
-    def pvals(tab: DayTable, method: str) -> np.ndarray:
+    has_tail = "tail" in op.columns
+    tw = TwoWay(day, op["tail"].to_numpy(), y0) if has_tail else None
+    codes = pd.factorize(seg, sort=True)[0]
+    methods = ("legacy", "fe", "fe2") if has_tail else ("legacy", "fe")
+
+    def pvals(tab: DayTable, method: str, y: np.ndarray | None = None) -> np.ndarray:
         p = np.ones(tab.n_seg)
+        if method == "fe2":
+            tw.set_y(y0 if y is None else y)
         for i in eligible:
-            d, w = tab.contrasts(i)
-            p[i] = fe_cluster_p(d, w) if method == "fe" else legacy_wilcoxon_p(d, w)
+            if method == "fe2":
+                p[i] = tw.p(codes == i)
+            else:
+                d, w = tab.contrasts(i)
+                p[i] = fe_cluster_p(d, w) if method == "fe" else legacy_wilcoxon_p(d, w)
         return p
 
     rows = []
     for delta in deltas:
-        for method in ("legacy", "fe"):
+        for method in methods:
             hit, fp = [], []
             for t in targets:
-                tab = tab0 if delta == 0 else DayTable(day, seg, y0 + delta * (seg == tab0.names[t]))
-                p = pvals(tab, method)
+                yy = y0 + delta * (seg == tab0.names[t])
+                tab = tab0 if delta == 0 else DayTable(day, seg, yy)
+                p = pvals(tab, method, yy)
                 q = np.ones(tab.n_seg)
                 q[eligible] = bh_qvalues(p[eligible])
                 hit.append(q[t] < alpha)
@@ -208,9 +297,11 @@ def power_study(op: pd.DataFrame, hcfg: dict, seed: int = 42, ycol: str = "pos_d
             rows.append({"delta_min": delta, "method": method, "power": float(np.mean(hit)),
                          "other_segments_flagged_share": float(np.mean(fp)), "targets": len(targets)})
     # size of the unadjusted tests under repeated shuffles (nominal level = alpha)
-    rej = {"legacy": [], "fe": []}
+    rej = {m: [] for m in methods}
     for k in range(n_null):
-        tab = DayTable(day, _shuffle_within_day(op[by].to_numpy(), day, seed + 100 + k), y0)
+        sh = _shuffle_within_day(op[by].to_numpy(), day, seed + 100 + k)
+        tab = DayTable(day, sh, y0)
+        codes = pd.factorize(sh, sort=True)[0]
         for m in rej:
             rej[m].append(float((pvals(tab, m)[eligible] < alpha).mean()))
     return {

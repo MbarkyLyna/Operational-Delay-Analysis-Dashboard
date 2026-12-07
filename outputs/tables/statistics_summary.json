@@ -12,8 +12,8 @@
     "otp_best_case": 0.7636985154678088,
     "avg_arr_delay_min": 16.39156733242502,
     "p90_arr_delay_min": 52.0,
-    "delay_cost_usd": 200901512.5576731,
-    "delay_cost_usd_high": 237962377.59929544,
+    "delay_cost_usd": 186380362.39888912,
+    "delay_cost_usd_high": 220762470.17565846,
     "cost_coverage": 0.8538835651695189
   },
   "peak_test": {
@@ -43,6 +43,14 @@
   },
   "model": {
     "available": true,
+    "gbm": {
+      "auc_test": 0.6685775161429477,
+      "auc_ci_lo": 0.6425005907300064,
+      "auc_ci_hi": 0.6868418140412162,
+      "brier_skill": 0.06342486962058391,
+      "calibration_error": 0.025129268332220636,
+      "iterations": 1000
+    },
     "auc_test": 0.6716553186736649,
     "auc_ci_lo": 0.645641465887822,
     "auc_ci_hi": 0.6931528883334873,
@@ -61,7 +69,8 @@
   "hotspot_power": {
     "null_rejection_rate": {
       "legacy": 0.002247191011235955,
-      "fe": 0.03595505617977528
+      "fe": 0.03595505617977528,
+      "fe2": 0.03595505617977528
     },
     "segments": 89,
     "dimension": "airport"

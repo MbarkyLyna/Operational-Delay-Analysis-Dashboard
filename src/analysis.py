@@ -201,6 +201,36 @@ def _cluster_or_ci(Xs: np.ndarray, y: np.ndarray, model: LogisticRegression, clu
     return np.exp(b - 1.96 * se), np.exp(b + 1.96 * se)
 
 
+def _gbm_challenger(X, y, tr, te, by_day, n_boot, seed, brier_base) -> dict:
+    """Gradient-boosted trees on the same features and the same time split, with calibration and a day-bootstrap AUC.
+
+    Reported next to the logistic model: the logistic model explains (odds ratios), the boosted model shows how
+    much predictive skill a non-linear model adds. Early stopping uses a random validation slice of the TRAINING
+    days only (the test period is never touched).
+    """
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    y_te = y[te].to_numpy()
+    m = HistGradientBoostingClassifier(max_depth=6, learning_rate=0.08, max_iter=1000, early_stopping=True,
+                                       validation_fraction=0.15, n_iter_no_change=20, random_state=seed)
+    m.fit(X[tr].to_numpy(float), y[tr].to_numpy())
+    p = m.predict_proba(X[te].to_numpy(float))[:, 1]
+    rng = np.random.default_rng(seed)
+    aucs = []
+    for _ in range(n_boot):
+        idx = np.concatenate([by_day[i] for i in rng.integers(0, len(by_day), len(by_day))])
+        if len(np.unique(y_te[idx])) == 2:
+            aucs.append(roc_auc_score(y_te[idx], p[idx]))
+    lo, hi = (np.percentile(aucs, [2.5, 97.5]) if aucs else (NAN, NAN))
+    cal = pd.DataFrame({"p": p, "y": y_te})
+    cal["bin"] = pd.qcut(cal["p"], 5, duplicates="drop", labels=False)
+    calib = cal.groupby("bin").agg(n=("y", "size"), mean_predicted=("p", "mean"), observed_rate=("y", "mean")).reset_index()
+    brier = float(brier_score_loss(y_te, p))
+    return {"auc_test": float(roc_auc_score(y_te, p)), "auc_ci_lo": float(lo), "auc_ci_hi": float(hi),
+            "brier_skill": float(1 - brier / brier_base),
+            "calibration_error": float((calib["n"] * (calib["mean_predicted"] - calib["observed_rate"]).abs()).sum() / calib["n"].sum()),
+            "calibration": calib, "iterations": int(m.n_iter_)}
+
+
 def delay_risk_model(df: pd.DataFrame, seed: int = 42, test_fraction: float = 0.25, folds: int = 4, n_boot: int = 300) -> dict:
     """Logistic regression for P(arrival delay > threshold) from pre-departure information.
 
@@ -259,8 +289,10 @@ def delay_risk_model(df: pd.DataFrame, seed: int = 42, test_fraction: float = 0.
     effects = pd.DataFrame({"feature": X.columns, "odds_ratio_per_sd": np.exp(model.coef_[0]), "or_ci_lo": lo, "or_ci_hi": hi})
     effects = effects.sort_values("odds_ratio_per_sd", ascending=False).reset_index(drop=True)
 
+    gbm = _gbm_challenger(X, y, tr, te, by_day, n_boot, seed, brier_base)
+
     return {
-        "available": True,
+        "available": True, "gbm": gbm,
         "auc_test": auc, "auc_ci_lo": float(auc_lo), "auc_ci_hi": float(auc_hi),
         "auc_without_weather": auc_no_weather,
         "brier": brier, "brier_baseline": brier_base, "brier_skill": float(1 - brier / brier_base),
@@ -335,6 +367,8 @@ def save_tables(result: dict, out_dir: Path) -> None:
     result["heatmap_counts"].to_csv(out_dir / "otp_weekday_hour_counts.csv")
     result["model"]["effects"].to_csv(out_dir / "delay_risk_odds_ratios.csv", index=False)
     result["model"]["calibration"].to_csv(out_dir / "delay_risk_calibration.csv", index=False)
+    if result["model"].get("gbm"):
+        result["model"]["gbm"]["calibration"].to_csv(out_dir / "delay_risk_calibration_gbm.csv", index=False)
     pd.concat(result["hotspots"].values(), ignore_index=True).to_csv(out_dir / "hotspots.csv", index=False)
     ents = [v["entities"].rename(columns={v["lever"].entity: "entity"}).assign(lever=k) for k, v in result["opportunity_raw"].items()]
     if ents:

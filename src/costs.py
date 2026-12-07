@@ -17,7 +17,17 @@ def load_rates(cfg: dict) -> dict:
         hours = sum(r["block_hours"] for r in rows)
         low[cat] = sum(r["variable"] * r["block_hours"] for r in rows) / hours / 60.0
         high[cat] = sum(r["total"] * r["block_hours"] for r in rows) / hours / 60.0
-    return {"low": low, "high": high}
+    f = price_factor(cfg)
+    return {"low": {k: v * f for k, v in low.items()}, "high": {k: v * f for k, v in high.items()}, "price_factor": f}
+
+
+def price_factor(cfg: dict) -> float:
+    """CPI-U ratio target_year / source_year (1.0 when no adjustment is configured)."""
+    pi = cfg["cost"].get("price_index") or {}
+    if not pi or pi.get("target_year") in (None, pi.get("source_year")):
+        return 1.0
+    idx = {int(k): float(v) for k, v in pi["cpi_u_annual"].items()}
+    return idx[int(pi["target_year"])] / idx[int(pi["source_year"])]
 
 
 def uncosted(cfg: dict) -> set[str]:

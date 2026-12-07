@@ -17,6 +17,11 @@ sys.path.insert(0, str(ROOT))
 import pandas as pd
 import streamlit as st
 
+# `width="stretch"` exists from Streamlit 1.49; older versions only know `use_container_width=True`
+# (which newer versions deprecate), so pick the spelling the installed version supports.
+_VER = tuple(int(x) for x in st.__version__.split(".")[:2] if x.isdigit())
+STRETCH = {"width": "stretch"} if _VER >= (1, 49) else {"use_container_width": True}
+
 from src import analysis, daily_review, kpis
 from src.config import Paths, load_config
 from src.costs import load_rates, with_uncosted
@@ -97,16 +102,16 @@ with tab_causes:
                "in the air and at arrival; the rows add up to the total delay cost.")
     st.bar_chart(stages.set_index("label")["cost_usd"])
     st.dataframe(stages.drop(columns=["stage"]).style.format(
-        {"delay_minutes": "{:,.0f}", "cost_usd": "USD {:,.0f}", "cost_usd_high": "USD {:,.0f}", "share_of_cost": "{:.1%}", "share_of_minutes": "{:.1%}"}), width="stretch")
+        {"delay_minutes": "{:,.0f}", "cost_usd": "USD {:,.0f}", "cost_usd_high": "USD {:,.0f}", "share_of_cost": "{:.1%}", "share_of_minutes": "{:.1%}"}), **STRETCH)
     st.subheader("Observed weather at the origin")
     wt = kpis.weather_table(view, cost, min_seg)
     st.dataframe(wt[["weather_state", "flights", "otp", "avg_arr_delay_min", "delay_cost_usd"]].style.format(
-        {"otp": "{:.1%}", "avg_arr_delay_min": "{:.1f}", "delay_cost_usd": "USD {:,.0f}"}), width="stretch")
+        {"otp": "{:.1%}", "avg_arr_delay_min": "{:.1f}", "delay_cost_usd": "USD {:,.0f}"}), **STRETCH)
     opp_path = paths.tables / "opportunity_gap.csv"
     if opp_path.exists():
         st.subheader("Measured gap to the best-quartile peers (whole period, from the pipeline)")
         st.dataframe(pd.read_csv(opp_path)[["label", "actionable", "gap_minutes", "gap_minutes_lo", "gap_minutes_hi", "gap_usd_low_bound", "gap_usd_high_bound", "share_of_delay_minutes"]].style.format(
-            {"gap_minutes": "{:,.0f}", "gap_minutes_lo": "{:,.0f}", "gap_minutes_hi": "{:,.0f}", "gap_usd_low_bound": "USD {:,.0f}", "gap_usd_high_bound": "USD {:,.0f}", "share_of_delay_minutes": "{:.1%}"}), width="stretch")
+            {"gap_minutes": "{:,.0f}", "gap_minutes_lo": "{:,.0f}", "gap_minutes_hi": "{:,.0f}", "gap_usd_low_bound": "USD {:,.0f}", "gap_usd_high_bound": "USD {:,.0f}", "share_of_delay_minutes": "{:.1%}"}), **STRETCH)
 
 with tab_routes:
     left, right = st.columns(2)
@@ -118,7 +123,7 @@ with tab_routes:
         if r["low_sample"].any():
             st.caption(f"Airports with fewer than {min_seg} flights are marked low_sample: their OTP is too noisy to rank.")
         st.bar_chart(r.set_index("airport")["otp"] * 100)
-        st.dataframe(r.drop(columns=["n_ontime"]).style.format(fmt), width="stretch")
+        st.dataframe(r.drop(columns=["n_ontime"]).style.format(fmt), **STRETCH)
     with right:
         st.subheader("OTP by scheduled departure hour")
         h = kpis.hourly_kpis(view, cost, min_seg).set_index("hour")
@@ -148,7 +153,7 @@ with tab_daily:
     d = view[view["flight_date"] == day]
     worst = kpis.operated(d).sort_values("arr_delay_min", ascending=False).head(10)
     st.subheader("Most delayed flights (filtered selection)")
-    st.dataframe(worst[["flight_no", "origin", "destination", "tail", "scheduled_dep", "dep_delay_min", "arr_delay_min"]], width="stretch")
+    st.dataframe(worst[["flight_no", "origin", "destination", "tail", "scheduled_dep", "dep_delay_min", "arr_delay_min"]], **STRETCH)
 
 with tab_recs:
     rec_path = paths.outputs / "recommendations.csv"
@@ -177,12 +182,12 @@ with tab_dq:
         tc = rep.get("time_check", {})
         st.subheader(f"Time-zone check: {tc.get('verdict', 'n/a')}")
         if tc.get("checks"):
-            st.dataframe(pd.DataFrame(tc["checks"])[["check", "status", "match_share", "note"]], width="stretch")
+            st.dataframe(pd.DataFrame(tc["checks"])[["check", "status", "match_share", "note"]], **STRETCH)
         st.json({k: v for k, v in rep.items() if k != "time_check"})
     else:
         st.info("Run the pipeline to generate the data-quality report.")
     flagged = df_all[df_all["dq_issue"] != ""]
     st.subheader(f"Flagged rows ({len(flagged):,})")
-    st.dataframe(flagged[["flight_date", "flight_no", "origin", "destination", "scheduled_dep", "dq_issue"]].head(500), width="stretch")
+    st.dataframe(flagged[["flight_date", "flight_no", "origin", "destination", "scheduled_dep", "dq_issue"]].head(500), **STRETCH)
 
 st.download_button("Download filtered data (CSV)", view.to_csv(index=False), "flights_filtered.csv", mime="text/csv")
