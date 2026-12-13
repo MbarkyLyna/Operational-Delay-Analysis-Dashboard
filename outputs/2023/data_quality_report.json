@@ -1,0 +1,143 @@
+{
+  "rows_raw": 435352,
+  "weather_flag_missing_or_unrecognised": 1507,
+  "time_check": {
+    "timestamps_are": "naive UTC",
+    "anchor_checks_run": 3,
+    "checks": [
+      {
+        "check": "scheduled_dep (origin-local clock) vs src_sched_dep_clock",
+        "status": "pass",
+        "rows": 400000,
+        "match_share": 1.0,
+        "dominant_nonzero_offset_min": 0.0,
+        "dominant_nonzero_offset_share": 0.0,
+        "note": "scheduled_dep converted to the origin's local time equals the source clock reading."
+      },
+      {
+        "check": "actual_dep (origin-local clock) vs src_dep_clock",
+        "status": "pass",
+        "rows": 390158,
+        "match_share": 0.999997,
+        "dominant_nonzero_offset_min": 60.0,
+        "dominant_nonzero_offset_share": 3e-06,
+        "note": "actual_dep converted to the origin's local time equals the source clock reading."
+      },
+      {
+        "check": "actual_arr (destination-local clock) vs src_arr_clock",
+        "status": "pass",
+        "rows": 388492,
+        "match_share": 0.999967,
+        "dominant_nonzero_offset_min": 60.0,
+        "dominant_nonzero_offset_share": 3.1e-05,
+        "note": "actual_arr converted to the DESTINATION's local time equals the source clock reading."
+      },
+      {
+        "check": "implied taxi time (actual block - air time) per destination",
+        "status": "pass",
+        "airports_tested": 109,
+        "airports_flagged": [],
+        "overall_median_min": 30.0,
+        "note": "A destination whose median implied taxi time is outside [3, 60] min suggests a time-zone error on that airport's arrivals."
+      },
+      {
+        "check": "scheduled block time vs distance, per destination",
+        "status": "pass",
+        "airports_tested": 109,
+        "airports_flagged": [],
+        "airports_with_hour_signature": [],
+        "note": "A median residual close to a multiple of 60 min at one airport is the signature of a wrong zone there; other flagged airports are usually just unusual routes (check them)."
+      },
+      {
+        "check": "quietest 3-hour window of scheduled departures falls at night",
+        "status": "pass",
+        "quietest_window_start_local_hour": 0,
+        "note": "Only a large whole-file shift moves this window out of the night."
+      }
+    ],
+    "failed": [],
+    "verdict": "pass_with_anchor",
+    "blind_check_sensitivity": [
+      {
+        "shift_hours": -6,
+        "caught_by_blind_checks": true,
+        "by": [
+          "quietest 3-hour window of scheduled departures falls at night"
+        ]
+      },
+      {
+        "shift_hours": -3,
+        "caught_by_blind_checks": true,
+        "by": [
+          "quietest 3-hour window of scheduled departures falls at night"
+        ]
+      },
+      {
+        "shift_hours": -2,
+        "caught_by_blind_checks": false,
+        "by": []
+      },
+      {
+        "shift_hours": -1,
+        "caught_by_blind_checks": false,
+        "by": []
+      },
+      {
+        "shift_hours": 1,
+        "caught_by_blind_checks": false,
+        "by": []
+      },
+      {
+        "shift_hours": 2,
+        "caught_by_blind_checks": false,
+        "by": []
+      },
+      {
+        "shift_hours": 3,
+        "caught_by_blind_checks": false,
+        "by": []
+      },
+      {
+        "shift_hours": 6,
+        "caught_by_blind_checks": true,
+        "by": [
+          "quietest 3-hour window of scheduled departures falls at night"
+        ]
+      }
+    ]
+  },
+  "conflicting_duplicate_groups": 0,
+  "duplicates_removed": 0,
+  "hub_used": [
+    "JFK",
+    "LGA",
+    "EWR"
+  ],
+  "flight_date_differs_from_local_scheduled_dep": 0,
+  "rotations_used": false,
+  "unparseable_scheduled_times_flagged": 11,
+  "cancelled": 10738,
+  "missing_actual_time": 1796,
+  "departed_without_arrival_time": 1807,
+  "arrival_not_after_departure": 0,
+  "dq_issue_counts": {
+    "missing_actual_time": 1796,
+    "implausible_delay": 11,
+    "unparseable_date_or_scheduled_time": 11
+  },
+  "rows_clean_total": 435352,
+  "rows_excluded_for_dq": 1818,
+  "share_rows_excluded_for_dq": 0.0042,
+  "rows_used_for_kpis": 422796,
+  "share_rows_used_for_kpis": 0.9712,
+  "aircraft_category_counts": {
+    "Narrowbody": 245285,
+    "Regional jet": 168224,
+    "Unknown": 11284,
+    "Widebody": 10557,
+    "Other": 2
+  },
+  "warnings": [
+    "1807 flights departed but have no arrival time (mostly diversions); they are excluded, not guessed"
+  ]
+}

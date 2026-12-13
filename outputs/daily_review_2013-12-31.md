@@ -8,7 +8,7 @@ _Generated from the data extract named in the README (real BTS flights in the sh
 ## Headline
 - Flights: 776 scheduled, 759 operated, 16 cancelled
 - OTP: **77.2%** (28-day mean 65.2% over 28 days, z = +0.68, normal)
-  - 95% interval for today's OTP: 74.1% to 80.0% (759 flights)
+  - 95% interval for today's OTP: 74.1% to 80.0% (759 flights; flight-level Wilson, optimistic because flights on one day share conditions)
   - Binomial check against the pooled baseline rate: p = 9.9e-12 (accounts for today's volume; the z-score does not)
   - Same weekday in the baseline: mean OTP 54.8% over 4 days
 - Average arrival delay: 12.4 min, 90th percentile 35 min

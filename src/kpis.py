@@ -42,6 +42,38 @@ def wilson_ci(k, n, z: float = 1.96):
     return np.clip(centre - half, 0, 1), np.clip(centre + half, 0, 1)
 
 
+def day_clustered_otp_ci(op: pd.DataFrame, by: str | None = None, z: float = 1.96, min_days: int = 5) -> pd.DataFrame:
+    """95% interval for OTP that respects the day as the unit of independence.
+
+    Flights on one day share weather and congestion, so treating 300k flights as independent (Wilson) makes the
+    interval far too narrow. Here OTP of a group is the ratio estimator sum(on-time) / sum(flights) over days, and
+    its standard error uses the day-level residuals (cluster-robust, with the G/(G-1) correction and a t quantile
+    with G-1 degrees of freedom). Groups seen on fewer than `min_days` days fall back to Wilson and say so.
+    Returns one row per group (index `g`, a single row 0 when `by` is None) with lo, hi, method.
+    """
+    from scipy import stats as _st
+
+    k = op["is_ontime"].astype(float).to_numpy()
+    t = pd.DataFrame({"g": op[by].to_numpy() if by else 0, "d": op["flight_date"].to_numpy(), "k": k})
+    s = t.groupby(["g", "d"], observed=True).agg(k=("k", "sum"), n=("k", "size")).reset_index()
+    tot = s.groupby("g", observed=True).agg(K=("k", "sum"), N=("n", "sum"), G=("d", "nunique"))
+    s = s.join(tot, on="g")
+    s["r2"] = (s["k"] - s["K"] / s["N"] * s["n"]) ** 2
+    v = s.groupby("g", observed=True)["r2"].sum()
+    out = tot.copy()
+    out["p"] = out["K"] / out["N"]
+    g_ = out["G"].astype(float)
+    se = np.sqrt(g_ / (g_ - 1).where(g_ > 1) * v) / out["N"]
+    crit = pd.Series(_st.t.ppf(0.975, (g_ - 1).clip(lower=1)) * (z / 1.96), index=out.index)
+    lo, hi = (out["p"] - crit * se).clip(0, 1), (out["p"] + crit * se).clip(0, 1)
+    wlo, whi = wilson_ci(out["K"].to_numpy(), out["N"].to_numpy())
+    use_wilson = (out["G"] < min_days) | ~np.isfinite(se) | (se <= 0)
+    out["lo"] = np.where(use_wilson, wlo, lo)
+    out["hi"] = np.where(use_wilson, whi, hi)
+    out["method"] = np.where(use_wilson, "wilson", "day-clustered")
+    return out[["lo", "hi", "method"]]
+
+
 def operated(df: pd.DataFrame) -> pd.DataFrame:
     return df[df["operated"]]
 
@@ -76,7 +108,12 @@ def overall_kpis(df: pd.DataFrame, rates: dict) -> dict:
     op = operated(df)
     n_op = len(op)
     n_on = int(op["is_ontime"].astype(float).sum()) if n_op else 0
-    lo, hi = wilson_ci(n_on, n_op) if n_op else (np.nan, np.nan)
+    wlo, whi = wilson_ci(n_on, n_op) if n_op else (np.nan, np.nan)
+    if n_op:
+        ci = day_clustered_otp_ci(op).iloc[0]
+        lo, hi, method = float(ci["lo"]), float(ci["hi"]), str(ci["method"])
+    else:
+        lo, hi, method = float("nan"), float("nan"), "n/a"
     excluded = int((~df["valid_for_kpi"]).sum())
     denom = n_op + excluded
     return {
@@ -86,8 +123,13 @@ def overall_kpis(df: pd.DataFrame, rates: dict) -> dict:
         "excluded_for_dq": excluded,
         "completion_factor": completion_factor(df),
         "otp": otp(df),
+        # Headline interval: day-clustered (flights on one day are not independent). The flight-level Wilson interval is
+        # kept for reference only; it is far too narrow. A single day (daily review) falls back to Wilson.
         "otp_ci_lo": float(lo),
         "otp_ci_hi": float(hi),
+        "otp_ci_method": method,
+        "otp_ci_wilson_lo": float(wlo),
+        "otp_ci_wilson_hi": float(whi),
         # If every excluded flight had been late (worst) or on time (best):
         "otp_worst_case": float(n_on / denom) if denom else float("nan"),
         "otp_best_case": float((n_on + excluded) / denom) if denom else float("nan"),
@@ -120,6 +162,13 @@ def _group_kpis(op: pd.DataFrame, by, rates: dict, min_flights: int = DEFAULT_MI
     )
     out["otp"] = out["n_ontime"] / out["flights"]
     out["otp_ci_lo"], out["otp_ci_hi"] = wilson_ci(out["n_ontime"], out["flights"])
+    out["otp_ci_method"] = "wilson"
+    if by != "flight_date" and "flight_date" in op.columns and len(op):
+        ci = day_clustered_otp_ci(op, by)
+        out["otp_ci_wilson_lo"], out["otp_ci_wilson_hi"] = out["otp_ci_lo"], out["otp_ci_hi"]
+        out["otp_ci_lo"] = out[by].map(ci["lo"]).astype(float)
+        out["otp_ci_hi"] = out[by].map(ci["hi"]).astype(float)
+        out["otp_ci_method"] = out[by].map(ci["method"])
     out["low_sample"] = out["flights"] < min_flights
     return out
 

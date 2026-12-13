@@ -1,0 +1,72 @@
+{
+  "overall": {
+    "flights_scheduled": 435352,
+    "flights_operated": 422796,
+    "cancelled": 10738,
+    "excluded_for_dq": 1818,
+    "completion_factor": 0.9752314697347844,
+    "otp": 0.7930798777661094,
+    "otp_ci_lo": 0.7805974938349227,
+    "otp_ci_hi": 0.8055622616972962,
+    "otp_ci_method": "day-clustered",
+    "otp_ci_wilson_lo": 0.791856119612287,
+    "otp_ci_wilson_hi": 0.7942983100160518,
+    "otp_worst_case": 0.7896842779559788,
+    "otp_best_case": 0.7939658136566388,
+    "avg_arr_delay_min": 16.806005733261433,
+    "p90_arr_delay_min": 50.0,
+    "delay_cost_usd": 422314469.2886169,
+    "delay_cost_usd_high": 494557891.95793164,
+    "cost_coverage": 0.9809432451876796
+  },
+  "peak_test": {
+    "otp_peak": 0.8041095231799223,
+    "otp_offpeak": 0.7859221066918355,
+    "chi2": 203.28900822442608,
+    "p_value": 4.00060042835933e-46,
+    "n_peak": 166394,
+    "n_offpeak": 256402,
+    "diff_pts": 1.818741648808686,
+    "diff_ci_lo": 1.3689672267724697,
+    "diff_ci_hi": 2.210422073124153,
+    "adjusted_diff_pts": 1.8736531234446803,
+    "adjusted_ci_lo": 1.417541159084151,
+    "adjusted_ci_hi": 2.291982432540195,
+    "significant_after_adjustment": true
+  },
+  "trend": {
+    "slope_pts_per_30d": 0.8110561513702301,
+    "p_value": 3.0080064738192214e-05,
+    "r2": 0.046899453553749394,
+    "slope_ci_lo": 0.11795180368152544,
+    "slope_ci_hi": 1.4305931028312842,
+    "lag1_autocorr": 0.5524024061607383,
+    "significant": true,
+    "n_days": 365
+  },
+  "model": {
+    "available": true,
+    "gbm": {
+      "auc_test": 0.66045281864591,
+      "auc_ci_lo": 0.6424506956934245,
+      "auc_ci_hi": 0.6770292875887529,
+      "brier_skill": 0.05960649202379631,
+      "calibration_error": 0.07247259066075286,
+      "iterations": 1000
+    },
+    "auc_test": 0.6624697107773188,
+    "auc_ci_lo": 0.6458249800852207,
+    "auc_ci_hi": 0.6763287993483251,
+    "auc_without_weather": 0.638951360833956,
+    "brier": 0.11136899418140535,
+    "brier_baseline": 0.12225026408336072,
+    "brier_skill": 0.08900815048166755,
+    "calibration_error": 0.06440513798015066,
+    "cv_auc_mean": 0.6646727685597608,
+    "cv_auc_sd": 0.008655789425811826,
+    "cv_folds_used": 4,
+    "n_train": 318719,
+    "n_test": 104077,
+    "split_date": "2023-10-01"
+  }
+}

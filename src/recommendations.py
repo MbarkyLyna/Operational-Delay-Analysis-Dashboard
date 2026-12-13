@@ -60,7 +60,8 @@ def build_recommendations(df: pd.DataFrame, result: dict, cfg: dict) -> pd.DataF
         finding = (
             f"{lv.label}: delay {r.gap_minutes:,.0f} min above the best-quartile peers "
             f"(95% range {r.gap_minutes_lo:,.0f} to {r.gap_minutes_hi:,.0f}; {r.share_of_delay_minutes:.1%} of all delay minutes; "
-            f"{r.noise_floor_minutes_removed:,.0f} min of pure selection noise already removed). "
+            f"{r.noise_floor_minutes_removed:,.0f} min of pure selection noise already removed, "
+            f"{r.noise_floor_minutes_removed / max(r.gap_minutes + r.noise_floor_minutes_removed, 1):.0%} of the raw gap). "
             f"Largest contributors: {_entity_text(ent, lv.entity)}. "
             f"Benchmark sensitivity: {r.gap_minutes_q10:,.0f} min against the 10th percentile, {r.gap_minutes_q50:,.0f} min against the median."
             + ladder_txt + hot_txt
@@ -79,9 +80,11 @@ def build_recommendations(df: pd.DataFrame, result: dict, cfg: dict) -> pd.DataF
         return out
     out = out.sort_values("gap_usd_variable_cost", ascending=False).reset_index(drop=True)
     out.insert(0, "rank", out.index + 1)
-    out["priority"] = np.where(~out["gap_distinguishable_from_zero"], "No measurable gap",
-                               np.where((out["rank"] == 1) & (out["prob_rank1"] >= 0.6), "High", "Medium"))
     out["benchmark_sensitive"] = out["gap_at_median_benchmark"] < 0.1 * out["gap_minutes"]
+    # A gap that vanishes against the median benchmark is never "High": the ranking depends on the benchmark chosen.
+    out["priority"] = np.where(~out["gap_distinguishable_from_zero"], "No measurable gap",
+                               np.where(out["benchmark_sensitive"], "Medium (benchmark-dependent)",
+                                        np.where((out["rank"] == 1) & (out["prob_rank1"] >= 0.6), "High", "Medium")))
     out.attrs["n_days"] = n_days
     return out
 
@@ -97,7 +100,7 @@ def to_markdown(recs: pd.DataFrame, result: dict, cfg: dict, report: dict | None
         "not assumed shares. They rank actions, they do not forecast results._",
         "",
         "## Context",
-        f"- OTP over the period: **{o['otp']:.1%}** (95% interval {o['otp_ci_lo']:.1%} to {o['otp_ci_hi']:.1%}; on-time = arrival delay <= {thr} min), "
+        f"- OTP over the period: **{o['otp']:.1%}** (95% interval {o['otp_ci_lo']:.1%} to {o['otp_ci_hi']:.1%}, {'day-clustered: flights on one day share conditions' if o.get('otp_ci_method') == 'day-clustered' else 'flight-level Wilson'}; on-time = arrival delay <= {thr} min), "
         f"{o['flights_operated']:,} operated flights. {o['excluded_for_dq']:,} flights were excluded for data-quality reasons: "
         f"if all had been late OTP would be {o['otp_worst_case']:.1%}, if all on time {o['otp_best_case']:.1%}.",
         f"- Completion factor {o['completion_factor']:.1%} ({o['cancelled']:,} cancellations; counted, not costed: no verified public cancellation cost). "
@@ -132,6 +135,7 @@ def to_markdown(recs: pd.DataFrame, result: dict, cfg: dict, report: dict | None
             f"(95% interval {m['auc_ci_lo']:.2f} to {m['auc_ci_hi']:.2f}; without weather {m['auc_without_weather']:.2f}), "
             f"Brier skill vs prevalence-only baseline {m['brier_skill']:+.1%}, forward-chaining CV AUC {m['cv_auc_mean']:.2f}. "
             "Weather is the observed value, so a real forecast would do worse."
+            + (" An AUC below 0.7 is weak discrimination: read the model as context, not as an early-warning or steering tool." if m["auc_test"] < 0.7 else "")
         )
         g = m.get("gbm")
         if g:
@@ -150,7 +154,7 @@ def to_markdown(recs: pd.DataFrame, result: dict, cfg: dict, report: dict | None
     for r in recs.itertuples():
         ann = (f" (annualised: USD {int(r.annualised_gap_usd_variable_cost):,})" if r.annualised_gap_usd_variable_cost == r.annualised_gap_usd_variable_cost else "")
         lines += [
-            f"### {r.rank}. {r.label} ({r.priority} priority)",
+            f"### {r.rank}. {r.label} (priority: {r.priority})",
             f"- **Finding:** {r.finding}",
             f"- **Action:** {r.recommended_action}",
             f"- **Owner:** {r.owner}",
@@ -164,7 +168,7 @@ def to_markdown(recs: pd.DataFrame, result: dict, cfg: dict, report: dict | None
         "## How to read the numbers",
         "- **Gap, not forecast.** The gap is delay that comparable peers under the same observed conditions already avoid. Differences the data cannot see (fleet, gates, network structure) may explain part of it, and capturing a gap needs real operational change.",
         "- **Not additive.** The levers overlap (a carrier's slow turnarounds also show up inside the load comparison). Do not add the rows up.",
-        f"- **Costs** are the FAA/BTS Form 41 published values (2018 USD), deflated to 2013 dollars with the BLS CPI-U ratio ({result['rates'].get('price_factor', 1):.4f}); the two bounds are the published variable and total cost per block minute.",
+        f"- **Costs** are the FAA/BTS Form 41 published values (2018 USD), converted to {cfg['cost']['price_index'].get('target_year') or 2018} dollars with the BLS CPI-U ratio ({result['rates'].get('price_factor', 1):.4f}); the two bounds are the published variable and total cost per block minute.",
         "- **Annualisation** is only produced when the data covers at least "
         f"{cfg['opportunity'].get('min_days_for_annualisation', 300)} days, because delay is seasonal.",
         "",

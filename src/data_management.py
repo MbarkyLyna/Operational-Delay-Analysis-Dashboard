@@ -41,7 +41,7 @@ def check_columns(df: pd.DataFrame) -> None:
 
 
 def load_raw(path: str | Path) -> pd.DataFrame:
-    df = pd.read_csv(path)
+    df = pd.read_csv(path, low_memory=False)
     check_columns(df)
     return df
 

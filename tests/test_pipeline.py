@@ -303,3 +303,41 @@ def test_gap_that_is_only_fleet_mix_shrinks_when_aircraft_category_is_held_const
     lad = res["strata_ladder"]
     assert lad["without aircraft category"]["gap"][0] > 3 * lad["with aircraft category (headline)"]["gap"][0]
     assert 0 < lad["with aircraft category (headline)"]["support"] <= 1
+
+
+# ---------------------------------------------------------------- day-clustered OTP interval
+def test_day_clustered_otp_interval_is_wider_than_wilson_when_days_share_conditions():
+    df = make_flights(days=60, per_day=300, seed=3, day_shock_sd=12.0)
+    clean_df, _ = dm.clean_flights(df, hub=["JFK"], rotations=False)
+    op = kpis.operated(clean_df)
+    ci = kpis.day_clustered_otp_ci(op).iloc[0]
+    n_on, n = int(op["is_ontime"].astype(float).sum()), len(op)
+    wlo, whi = kpis.wilson_ci(n_on, n)
+    assert ci["method"] == "day-clustered"
+    assert (ci["hi"] - ci["lo"]) > 3 * (whi - wlo)          # strong day shocks: clustering must widen it a lot
+    assert ci["lo"] < n_on / n < ci["hi"]
+
+
+def test_day_clustered_interval_matches_wilson_scale_when_there_is_no_day_effect():
+    df = make_flights(days=60, per_day=300, seed=4, day_shock_sd=0.0)
+    clean_df, _ = dm.clean_flights(df, hub=["JFK"], rotations=False)
+    op = kpis.operated(clean_df)
+    ci = kpis.day_clustered_otp_ci(op).iloc[0]
+    n_on, n = int(op["is_ontime"].astype(float).sum()), len(op)
+    wlo, whi = kpis.wilson_ci(n_on, n)
+    ratio = (ci["hi"] - ci["lo"]) / (whi - wlo)
+    assert 0.7 < ratio < 1.5
+
+
+def test_interval_falls_back_to_wilson_and_says_so_with_few_days(rates):
+    df = make_flights(days=3, per_day=300, seed=5)
+    clean_df, _ = dm.clean_flights(df, hub=["JFK"], rotations=False)
+    o = kpis.overall_kpis(clean_df, rates)
+    assert o["otp_ci_method"] == "wilson"
+    assert o["otp_ci_lo"] == pytest.approx(o["otp_ci_wilson_lo"])
+
+
+def test_group_kpis_use_the_clustered_interval(clean, rates):
+    tbl = kpis.carrier_kpis(clean[0], rates)
+    assert (tbl["otp_ci_method"] == "day-clustered").all()
+    assert ((tbl["otp_ci_hi"] - tbl["otp_ci_lo"]) >= (tbl["otp_ci_wilson_hi"] - tbl["otp_ci_wilson_lo"]) * 0.7).all()

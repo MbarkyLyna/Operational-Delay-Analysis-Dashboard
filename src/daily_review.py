@@ -126,7 +126,7 @@ def build_daily_review(df: pd.DataFrame, cfg: dict, review_date=None) -> tuple[s
         f"- OTP: {otp_txt} ({base_txt}, {_fmt_z(z_otp)}, {flag(z_otp, False)})",
     ]
     if today["flights_operated"]:
-        lines.append(f"  - 95% interval for today's OTP: {today['otp_ci_lo']:.1%} to {today['otp_ci_hi']:.1%} ({today['flights_operated']} flights)")
+        lines.append(f"  - 95% interval for today's OTP: {today['otp_ci_lo']:.1%} to {today['otp_ci_hi']:.1%} ({today['flights_operated']} flights; flight-level Wilson, optimistic because flights on one day share conditions)")
     if binom_p is not None:
         lines.append(f"  - Binomial check against the pooled baseline rate: p = {binom_p:.2g} (accounts for today's volume; the z-score does not)")
     if len(same_wd) >= 2:

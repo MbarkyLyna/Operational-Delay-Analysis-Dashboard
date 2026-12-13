@@ -38,7 +38,7 @@ EXTRA_AIRPORT_TZ = {"BQN": "America/Puerto_Rico", "SJU": "America/Puerto_Rico",
 # Anything that is not an airliner family with a published cost row stays "Other".
 _WIDEBODY = re.compile(r"^(74\d|76\d|77\d|78\d|A300|A310|A33\d|A34\d|A35\d|DC-10|MD-11|L-1011)", re.I)
 _REGIONAL_JET = re.compile(r"^(EMB-1[3-9]\d|ERJ|EMBRAER|CL-600-2[BCDE]\d*|CRJ|RJ\d)", re.I)
-_NARROWBODY = re.compile(r"^(717|73\d|75\d|A31\d|A32\d|MD-8\d|MD-9\d|DC-9)", re.I)
+_NARROWBODY = re.compile(r"^(717|73\d|75\d|A31\d|A32\d|BD-500|MD-8\d|MD-9\d|DC-9)", re.I)
 
 
 def aircraft_category(model: pd.Series) -> pd.Series:

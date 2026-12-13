@@ -3,6 +3,7 @@
 Usage:
     python run_pipeline.py                          # real BTS flights (needs: pip install nycflights13)
     python run_pipeline.py --input my_flights.csv   # your own extract (same columns, timestamps in UTC)
+    python run_pipeline.py --year 2023 --base results_2023   # same airports, 2023 (requirements-validation.txt)
     python run_pipeline.py --days 60                # only the first 60 days of the data (quick run)
 """
 from __future__ import annotations
@@ -22,6 +23,7 @@ def main(argv: list[str] | None = None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=None, help="path to config.yaml")
     ap.add_argument("--input", default=None, help="raw CSV to analyse instead of the real nycflights13 extract")
+    ap.add_argument("--year", type=int, choices=[2013, 2023], default=2013, help="which public extract to analyse")
     ap.add_argument("--days", type=int, default=None, help="keep only the first N days of the data")
     ap.add_argument("--base", default=None, help="project output root (default: this folder)")
     ap.add_argument("--review-date", default=None, help="date of the daily review, YYYY-MM-DD (default: latest day in the data)")
@@ -31,15 +33,23 @@ def main(argv: list[str] | None = None) -> dict:
     cfg = load_config(args.config)
     paths = Paths(Path(args.base)) if args.base else Paths()
     paths.ensure()
+    if args.year == 2023:
+        cfg["cost"]["price_index"]["target_year"] = 2023
+        cfg["cost"]["price_index"]["cpi_u_annual"][2023] = 304.702      # BLS CPI-U annual average
+        cfg["data"]["source"] = "nycflights23"
 
     print("[1/6] Raw data")
     if args.input:
         raw = dm.load_raw(args.input)
         print(f"      loaded {len(raw):,} rows from {args.input}")
     else:
-        raw = real_data.build_raw()
+        if args.year == 2023:
+            from src import external
+            raw = external.build_raw_2023()
+        else:
+            raw = real_data.build_raw()
         raw.to_csv(paths.raw, index=False)
-        print(f"      built {len(raw):,} real flights (BTS On-Time Performance via nycflights13) -> {paths.raw}")
+        print(f"      built {len(raw):,} real flights (BTS On-Time Performance via nycflights{str(args.year)[2:]}) -> {paths.raw}")
     if args.days:
         first = sorted(raw["flight_date"].astype(str).unique())[: args.days]
         raw = raw[raw["flight_date"].astype(str).isin(first)].copy()

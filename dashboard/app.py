@@ -84,7 +84,7 @@ with tab_overview:
     c4.metric("Avg arrival delay", f"{o['avg_arr_delay_min']:.1f} min")
     c5.metric("Delay cost (variable)", f"USD {o['delay_cost_usd']:,.0f}")
     st.caption(
-        f"OTP 95% interval {o['otp_ci_lo']:.1%} to {o['otp_ci_hi']:.1%}. Completion factor {o['completion_factor']:.1%}. "
+        f"OTP 95% interval {o['otp_ci_lo']:.1%} to {o['otp_ci_hi']:.1%} ({'day-clustered' if o.get('otp_ci_method') == 'day-clustered' else 'flight-level, optimistic'}). Completion factor {o['completion_factor']:.1%}. "
         f"{o['excluded_for_dq']:,} flights excluded for data-quality reasons (OTP would be {o['otp_worst_case']:.1%} to {o['otp_best_case']:.1%} if counted)."
         + f" Delay cost runs from USD {o['delay_cost_usd']:,.0f} (published variable cost) to USD {o['delay_cost_usd_high']:,.0f} (published total cost); "
         f"{o['cost_coverage']:.0%} of delay minutes have a published cost. Cancellations are counted, not costed."
@@ -163,7 +163,7 @@ with tab_recs:
                    "they rank the actions, are not forecasts and overlap, so they are not additive.")
         for r in recs.itertuples():
             with st.expander(
-                f"{r.rank}. {r.label}, {r.priority} priority, measured gap USD {r.gap_usd_variable_cost:,} "
+                f"{r.rank}. {r.label}, priority: {r.priority}, measured gap USD {r.gap_usd_variable_cost:,} "
                 f"(95% range {r.gap_usd_variable_cost_lo:,} to {r.gap_usd_variable_cost_hi:,}; USD {r.gap_usd_total_cost:,} at total cost)"
             ):
                 st.write(r.finding)

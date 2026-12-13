@@ -1,0 +1,3 @@
+stage,label,delay_minutes,cost_usd,cost_usd_high,share_of_minutes,share_of_cost
+departure,Departure delay (before pushback),5877244.0,351031468.987416,410880020.3269308,0.8271387058385096,0.8312087188931128
+enroute,"En route / arrival (taxi, airborne, ATC, gate)",1228268.0,71283000.30120079,83677871.63100079,0.1728612941614904,0.16879128110688718

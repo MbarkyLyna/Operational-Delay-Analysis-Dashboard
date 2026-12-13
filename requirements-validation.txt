@@ -1,0 +1,2 @@
+-r requirements.txt
+pyreadr>=0.5,<0.6           # reads the 2023 .rda files
